@@ -781,3 +781,16 @@ img.admin-avatar-lg { object-fit: cover; }
 }
 .btn-neutral:hover { border-color: var(--text-soft); color: var(--text); }
 .verify-log-decision.dismissed { color: var(--text-soft); background: rgba(139,147,163,0.14); }
+
+.announce-form { display: flex; flex-direction: column; gap: 12px; }
+.announce-form input, .announce-form textarea, .announce-form select {
+  width: 100%; background: var(--panel-2); border: 1.5px solid var(--line); border-radius: 10px; padding: 11px 13px;
+  color: var(--text); font-family: inherit; font-size: 14px;
+}
+.announce-form textarea { min-height: 100px; resize: vertical; }
+.announce-form input:focus, .announce-form textarea:focus, .announce-form select:focus { outline: none; border-color: var(--accent); }
+.announce-row { display: flex; align-items: flex-end; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+.announce-row label { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; font-weight: 700; color: var(--text-soft); min-width: 180px; }
+.announce-submit { width: auto !important; padding: 11px 22px; }
+.announce-error { color: var(--danger); font-size: 13px; margin: 0; }
+.announce-error[hidden] { display: none; }

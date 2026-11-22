@@ -57,6 +57,14 @@
     <a href="messaging.html" class="btn btn-primary">Go to Messaging</a>
   </div>
 
+  <div class="announce-panel" id="announce-panel" hidden>
+    <div class="announce-panel-head">
+      <h2>&#128226; From the team</h2>
+      <a href="announcements.html" class="see-all-link">See all &rarr;</a>
+    </div>
+    <div id="announce-items"></div>
+  </div>
+
   <div class="checklist-panel" id="checklist-panel" hidden>
     <div class="checklist-head">
       <div>
@@ -147,7 +155,7 @@
 
 <footer>
   &copy; 2026 THE INTROductory. Built with care by Andre Anderson &amp; team.
-  <span style="margin-left:10px;"><a href="terms.html" style="color:inherit;">Terms</a> &middot; <a href="privacy.html" style="color:inherit;">Privacy</a> &middot; <a href="help.html" style="color:inherit;">Help</a></span>
+  <span style="margin-left:10px;"><a href="terms.html" style="color:inherit;">Terms</a> &middot; <a href="privacy.html" style="color:inherit;">Privacy</a> &middot; <a href="help.html" style="color:inherit;">Help</a> &middot; <a href="announcements.html" style="color:inherit;">News</a></span>
 </footer>
 
 
@@ -232,6 +240,28 @@
   }
 
   document.getElementById('stat-grid').innerHTML = cardsHtml;
+
+  // --- Announcements ---
+  // Unread ones from the team; dismissing marks one read for this account.
+  function renderAnnouncements() {
+    var unread = tbaGetUnreadAnnouncements();
+    document.getElementById('announce-panel').hidden = unread.length === 0;
+    document.getElementById('announce-items').innerHTML = unread.slice(0, 3).map(function (a) {
+      return '<div class="announce-item">' +
+        '<div class="announce-item-text"><strong>' + escapeHtmlForActivity(a.title) + '</strong>' +
+        '<p>' + escapeHtmlForActivity(a.body).replace(/\n/g, '<br>') + '</p>' +
+        '<span>' + tbaFormatDateLong(a.createdAt) + '</span></div>' +
+        '<button type="button" class="announce-dismiss" data-dismiss="' + a.id + '" aria-label="Dismiss announcement">Dismiss</button>' +
+        '</div>';
+    }).join('') + (unread.length > 3 ? '<p class="announce-more">+ ' + (unread.length - 3) + ' more in <a href="announcements.html">all announcements</a></p>' : '');
+    document.querySelectorAll('[data-dismiss]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        tbaMarkAnnouncementsRead([b.getAttribute('data-dismiss')]);
+        renderAnnouncements();
+      });
+    });
+  }
+  renderAnnouncements();
 
   // --- Profile checklist ---
   // Only shown while something's still missing, and only until it's

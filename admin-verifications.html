@@ -29,6 +29,7 @@
     <a href="admin-verifications.html" class="active">Verifications</a>
     <a href="admin-contracts.html">Contracts</a>
     <a href="admin-reports.html">Reports</a>
+    <a href="admin-announcements.html">Announcements</a>
     <div class="notif-wrap" id="notif-wrap">
       <button type="button" class="notif-bell-btn" id="notif-bell-btn" aria-label="Notifications"></button>
     </div>
@@ -48,6 +49,7 @@
 
   <div class="panel" id="pending-panel">
     <h2>Pending <span id="pending-count"></span></h2>
+    <div id="pending-bulk"></div>
     <div id="pending-list"></div>
   </div>
 
@@ -89,6 +91,7 @@
   function renderPending() {
     var requests = tbaGetPendingVerificationRequests();
     pendingCount.textContent = '(' + requests.length + ')';
+    document.getElementById('pending-bulk').innerHTML = '';
 
     if (requests.length === 0) {
       pendingList.innerHTML = '<div class="admin-empty">✅ All caught up — no pending verification applications.</div>';
@@ -104,6 +107,7 @@
         '<div class="verify-request-card" data-username="' + escapeHtml(r.username) + '">' +
         '<div class="verify-request-info">' +
         '<div class="verify-request-head">' +
+        tbaBulkCheckboxHtml(r.username, '') +
         '<div class="admin-user-avatar">' + avatarInner + '</div>' +
         '<div>' +
         '<div class="verify-request-name">' + escapeHtml(r.name) + (r.isYou ? ' <span class="t-tag new">You</span>' : '') + '</div>' +
@@ -120,6 +124,18 @@
         '</div>'
       );
     }).join('');
+
+    var bulkHost = document.getElementById('pending-bulk');
+    bulkHost.innerHTML = '';
+    tbaMountBulkBar(bulkHost, pendingList, [
+      { key: 'approved', label: 'Accept selected', kind: 'primary' },
+      { key: 'denied', label: 'Deny selected', kind: 'danger', confirm: true }
+    ], function (decision, usernames) {
+      usernames.forEach(function (u) { tbaDecideVerification(u, decision); });
+      renderPending();
+      renderLog();
+      tbaShowToast(usernames.length + (decision === 'approved' ? ' applications approved' : ' applications denied'), decision === 'approved' ? 'success' : null);
+    });
 
     pendingList.querySelectorAll('button[data-action]').forEach(function (btn) {
       btn.addEventListener('click', function () {

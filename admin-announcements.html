@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<script>if(!localStorage.getItem("tba_admin_authed")){location.replace("admin-signin.html");}if("scrollRestoration" in history){history.scrollRestoration="manual";}</script>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Announcements — Admin — THE INTROductory</title>
+<meta name="description" content="Post announcements for everyone on THE INTROductory.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<link rel="icon" type="image/png" href="assets/profile-picture.png">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#c1652c">
+<link rel="apple-touch-icon" href="assets/icon-180.png">
+<link rel="stylesheet" href="assets/admin.css">
+<script src="assets/users-data.js"></script>
+</head>
+<body>
+
+<header class="admin-header">
+  <a class="brand" href="admin.html">
+    <img src="assets/admin-logo.png" alt="THE INTROductory — Admin" class="brand-mark-img">
+    <span class="badge">ADMIN</span>
+  </a>
+  <nav>
+    <a href="admin.html">Overview</a>
+    <a href="admin-users.html">Users</a>
+    <a href="admin-verifications.html">Verifications</a>
+    <a href="admin-contracts.html">Contracts</a>
+    <a href="admin-reports.html">Reports</a>
+    <a href="admin-announcements.html" class="active">Announcements</a>
+    <div class="notif-wrap" id="notif-wrap">
+      <button type="button" class="notif-bell-btn" id="notif-bell-btn" aria-label="Notifications"></button>
+    </div>
+    <button type="button" class="theme-toggle-btn" id="theme-toggle-btn"></button>
+    <a class="signout" href="index.html" id="signout-link">Sign Out</a>
+  </nav>
+</header>
+
+<main class="admin-main">
+
+  <a class="admin-back-link" href="admin.html">&larr; Back to Overview</a>
+
+  <div class="admin-page-head">
+    <h1>Announcements</h1>
+    <p>Post a message for everyone, just businesses, or just creators. It shows on their dashboard and in their notifications.</p>
+  </div>
+
+  <div class="panel">
+    <h2>New announcement</h2>
+    <form id="announce-form" class="announce-form" novalidate>
+      <input type="text" id="announce-title" maxlength="80" placeholder="Title" autocomplete="off">
+      <textarea id="announce-body" maxlength="600" placeholder="What do you want everyone to know?"></textarea>
+      <div class="announce-row">
+        <label>Send to
+          <select id="announce-audience"></select>
+        </label>
+        <button type="submit" class="admin-btn announce-submit">Post announcement</button>
+      </div>
+      <p class="announce-error" id="announce-error" hidden></p>
+    </form>
+  </div>
+
+  <div class="panel" style="margin-top: 20px;">
+    <h2>Posted <span id="announce-count"></span></h2>
+    <div id="announce-list"></div>
+  </div>
+
+</main>
+
+<script>
+  tbaWireThemeToggle('theme-toggle-btn', 'dark');
+  tbaWireAdminNotificationBell('notif-wrap', 'notif-bell-btn');
+  document.getElementById('signout-link').addEventListener('click', function () {
+    localStorage.removeItem('tba_admin_authed');
+    localStorage.removeItem('tba_authed');
+  });
+
+  function escapeHtml(str) {
+    return String(str || '').replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+
+  var audienceSelect = document.getElementById('announce-audience');
+  Object.keys(TBA_ANNOUNCEMENT_AUDIENCES).forEach(function (k) {
+    var opt = document.createElement('option');
+    opt.value = k;
+    opt.textContent = TBA_ANNOUNCEMENT_AUDIENCES[k];
+    audienceSelect.appendChild(opt);
+  });
+
+  var ERRORS = { 'no-title': 'Give it a title.', 'no-body': 'Write a message.', 'bad-audience': 'Pick who it\'s for.' };
+
+  document.getElementById('announce-form').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var r = tbaPostAnnouncement(document.getElementById('announce-title').value, document.getElementById('announce-body').value, audienceSelect.value);
+    var err = document.getElementById('announce-error');
+    if (!r.ok) {
+      err.textContent = ERRORS[r.error] || 'Something went wrong.';
+      err.hidden = false;
+      return;
+    }
+    err.hidden = true;
+    document.getElementById('announce-title').value = '';
+    document.getElementById('announce-body').value = '';
+    tbaShowToast('Announcement posted', 'success');
+    renderList();
+  });
+
+  function renderList() {
+    var items = tbaGetAllAnnouncements().slice().sort(function (a, b) { return new Date(b.createdAt) - new Date(a.createdAt); });
+    document.getElementById('announce-count').textContent = '(' + items.length + ')';
+    var list = document.getElementById('announce-list');
+    if (items.length === 0) {
+      list.innerHTML = '<div class="admin-empty">Nothing posted yet.</div>';
+      return;
+    }
+    list.innerHTML = items.map(function (a) {
+      return '<div class="verify-request-card">' +
+        '<div class="verify-request-info">' +
+        '<div class="verify-request-name">' + escapeHtml(a.title) + '</div>' +
+        '<div class="verify-request-meta">To ' + escapeHtml(TBA_ANNOUNCEMENT_AUDIENCES[a.audience]) + ' · ' + new Date(a.createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) + '</div>' +
+        '<div class="verify-reason">' + escapeHtml(a.body) + '</div>' +
+        '</div>' +
+        '<div class="verify-actions"><button type="button" class="btn-deny" data-delete="' + escapeHtml(a.id) + '">Delete</button></div>' +
+        '</div>';
+    }).join('');
+    list.querySelectorAll('[data-delete]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        tbaDeleteAnnouncement(b.getAttribute('data-delete'));
+        tbaShowToast('Announcement deleted');
+        renderList();
+      });
+    });
+  }
+
+  renderList();
+</script>
+</body>
+</html>

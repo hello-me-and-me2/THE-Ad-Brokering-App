@@ -895,3 +895,5 @@ footer { padding: 28px 24px; text-align: center; color: var(--text-soft); font-s
 .payment-form { display: flex; gap: 10px; flex-wrap: wrap; width: 100%; }
 .payment-form input { flex: 1; min-width: 200px; background: var(--bg); border: 1.5px solid var(--line); border-radius: 9px; padding: 10px 12px; color: var(--text); font-family: inherit; font-size: 13.5px; }
 .payment-form input:focus { outline: none; border-color: var(--accent); }
+
+.contract-card-select { margin-bottom: 8px; }

@@ -129,7 +129,7 @@
 
 <footer>
   &copy; 2026 THE INTROductory. Built with care by Andre Anderson &amp; team.
-  <span style="margin-left:10px;"><a href="terms.html" style="color:inherit;">Terms</a> &middot; <a href="privacy.html" style="color:inherit;">Privacy</a> &middot; <a href="help.html" style="color:inherit;">Help</a></span>
+  <span style="margin-left:10px;"><a href="terms.html" style="color:inherit;">Terms</a> &middot; <a href="privacy.html" style="color:inherit;">Privacy</a> &middot; <a href="help.html" style="color:inherit;">Help</a> &middot; <a href="announcements.html" style="color:inherit;">News</a></span>
 </footer>
 
 
@@ -533,10 +533,11 @@
     if (contracts.length === 0) {
       html += '<p class="contracts-empty">📄 No contracts yet — once a deal is ready, start one from a conversation above.</p>';
     } else {
-      html += '<div class="contracts-grid">' + contracts.map(function (c) {
+      html += '<div id="contracts-bulk"></div><div class="contracts-grid">' + contracts.map(function (c) {
         var latest = c.versions[c.versions.length - 1];
         return (
           '<div class="contract-card" data-id="' + c.id + '">' +
+          (c.status === 'signed' ? '<div class="contract-card-select">' + tbaBulkCheckboxHtml(c.id, 'Select') + '</div>' : '') +
           '<span class="contract-status status-' + c.status + '">' + contractStatusLabel(c.status) + '</span>' +
           (c.status === 'signed' ? '<span class="payment-chip ' + tbaGetContractPayment(c).status + '">' + (tbaGetContractPayment(c).status === 'paid' ? 'Paid' : 'Awaiting payment') + '</span>' : '') +
           (c.participants.length > 1 ? '<span class="multi-badge">Multi-Party</span>' : '') +
@@ -553,6 +554,19 @@
     contractsViewEl.querySelectorAll('.contract-card').forEach(function (card) {
       card.addEventListener('click', function () { renderContractViewer(card.getAttribute('data-id')); });
     });
+
+    var bulkHost = document.getElementById('contracts-bulk');
+    var grid = contractsViewEl.querySelector('.contracts-grid');
+    if (bulkHost && grid) {
+      tbaMountBulkBar(bulkHost, grid, [
+        { key: 'paid', label: 'Mark selected as paid', kind: 'primary' },
+        { key: 'unpaid', label: 'Mark selected as unpaid' }
+      ], function (status, ids) {
+        ids.forEach(function (id) { tbaSetContractPayment(id, status, ''); });
+        tbaShowToast(ids.length + ' marked as ' + status, status === 'paid' ? 'success' : undefined);
+        renderContractsList();
+      });
+    }
   }
 
   function renderContractSelectThread() {

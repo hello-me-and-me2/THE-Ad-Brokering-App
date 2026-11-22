@@ -151,6 +151,7 @@
       <div class="saved-search-chips" id="saved-search-chips"></div>
     </div>
 
+    <div id="directory-bulk"></div>
     <div class="net-grid" id="directory-grid"></div>
     <p class="network-empty" id="directory-empty" hidden>No users found for that search.</p>
   </div>
@@ -159,7 +160,7 @@
 
 <footer>
   &copy; 2026 THE INTROductory. Built with care by Andre Anderson &amp; team.
-  <span style="margin-left:10px;"><a href="terms.html" style="color:inherit;">Terms</a> &middot; <a href="privacy.html" style="color:inherit;">Privacy</a> &middot; <a href="help.html" style="color:inherit;">Help</a></span>
+  <span style="margin-left:10px;"><a href="terms.html" style="color:inherit;">Terms</a> &middot; <a href="privacy.html" style="color:inherit;">Privacy</a> &middot; <a href="help.html" style="color:inherit;">Help</a> &middot; <a href="announcements.html" style="color:inherit;">News</a></span>
 </footer>
 
 
@@ -418,8 +419,25 @@
       var fav = tbaIsFavorite(u.username);
       var favBtn = '<button type="button" class="btn-fav-net' + (fav ? ' is-fav' : '') + '" data-fav="' + u.username + '" aria-label="' + (fav ? 'Remove from saved' : 'Save') + ' ' + escapeNetHtml(u.name) + '">' + (fav ? '\u2605' : '\u2606') + '</button>';
 
-      return netCardShell(u, '<div class="net-actions">' + action + favBtn + '</div>');
+      return netCardShell(u, tbaBulkCheckboxHtml(u.username, 'Select') + '<div class="net-actions">' + action + favBtn + '</div>');
     }).join('');
+
+    var directoryBulk = document.getElementById('directory-bulk');
+    directoryBulk.innerHTML = '';
+    tbaMountBulkBar(directoryBulk, grid, [
+      { key: 'connect', label: 'Add selected to network', kind: 'primary' },
+      { key: 'save', label: 'Save selected' },
+      { key: 'unsave', label: 'Remove from saved' }
+    ], function (key, usernames) {
+      var changed = 0;
+      usernames.forEach(function (u) {
+        if (key === 'connect' && !tbaIsInMyNetwork(u)) { tbaSendNetworkRequest(u); changed++; }
+        if (key === 'save' && !tbaIsFavorite(u)) { tbaToggleFavorite(u); changed++; }
+        if (key === 'unsave' && tbaIsFavorite(u)) { tbaToggleFavorite(u); changed++; }
+      });
+      renderAll();
+      tbaShowToast(changed + (key === 'connect' ? ' added to your network' : key === 'save' ? ' saved' : ' removed from saved'), changed ? 'success' : undefined);
+    });
 
     grid.querySelectorAll('[data-fav]').forEach(function (btn) {
       btn.addEventListener('click', function () {

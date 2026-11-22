@@ -2342,6 +2342,161 @@ function tbaGetMyContractFunnel() {
   };
 }
 
+// --- Announcements ---
+// Posted by admins for everyone (or just businesses, or just creators).
+// Users see unread ones on their dashboard and in the notification
+// bell, and can read the full list on the announcements page. Read
+// state belongs to each account.
+var TBA_ANNOUNCEMENT_AUDIENCES = { all: 'Everyone', business: 'Businesses', influencer: 'Creators' };
+
+function tbaGetAllAnnouncements() {
+  try {
+    var list = JSON.parse(localStorage.getItem('tba_announcements') || '[]');
+    return Array.isArray(list) ? list : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+function tbaPostAnnouncement(title, body, audience) {
+  title = (title || '').trim().slice(0, 80);
+  body = (body || '').trim().slice(0, 600);
+  if (!title) return { ok: false, error: 'no-title' };
+  if (!body) return { ok: false, error: 'no-body' };
+  if (!TBA_ANNOUNCEMENT_AUDIENCES[audience]) return { ok: false, error: 'bad-audience' };
+  var list = tbaGetAllAnnouncements();
+  var item = {
+    id: 'an_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+    title: title, body: body, audience: audience, createdAt: new Date().toISOString()
+  };
+  list.push(item);
+  localStorage.setItem('tba_announcements', JSON.stringify(list));
+  return { ok: true, announcement: item };
+}
+
+function tbaDeleteAnnouncement(id) {
+  localStorage.setItem('tba_announcements', JSON.stringify(tbaGetAllAnnouncements().filter(function (a) { return a.id !== id; })));
+}
+
+// Announcements meant for the signed-in account's type, newest first.
+function tbaGetAnnouncementsForMe() {
+  var role = localStorage.getItem('tba_role');
+  return tbaGetAllAnnouncements()
+    .filter(function (a) { return a.audience === 'all' || a.audience === role; })
+    .sort(function (a, b) { return new Date(b.createdAt) - new Date(a.createdAt); });
+}
+
+function tbaGetReadAnnouncementIds() {
+  try {
+    var list = JSON.parse(localStorage.getItem(tbaAccountKey('tba_announcements_read')) || '[]');
+    return Array.isArray(list) ? list : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+function tbaMarkAnnouncementsRead(ids) {
+  var read = tbaGetReadAnnouncementIds();
+  ids.forEach(function (id) { if (read.indexOf(id) === -1) read.push(id); });
+  localStorage.setItem(tbaAccountKey('tba_announcements_read'), JSON.stringify(read));
+}
+
+function tbaGetUnreadAnnouncements() {
+  var read = tbaGetReadAnnouncementIds();
+  return tbaGetAnnouncementsForMe().filter(function (a) { return read.indexOf(a.id) === -1; });
+}
+
+// --- Bulk actions ---
+// A shared "select several, then act on them" bar. The page renders a
+// checkbox (tbaBulkCheckboxHtml) in each item and mounts one bar above
+// the list; actions marked `confirm` need a second click, since they
+// can't be undone.
+function tbaEnsureBulkStyles() {
+  if (document.getElementById('tba-bulk-styles')) return;
+  var style = document.createElement('style');
+  style.id = 'tba-bulk-styles';
+  style.textContent =
+    '.tba-bulk-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 10px 14px; margin: 0 0 14px; border-radius: 12px; border: 1px solid color-mix(in srgb, currentColor 18%, transparent); background: color-mix(in srgb, currentColor 5%, transparent); font-size: 13px; font-weight: 600; }' +
+    '.tba-bulk-bar label { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }' +
+    '.tba-bulk-count { opacity: 0.7; font-weight: 500; }' +
+    '.tba-bulk-actions { display: inline-flex; gap: 8px; margin-left: auto; flex-wrap: wrap; }' +
+    '.tba-bulk-btn { font-family: inherit; font-weight: 700; font-size: 12.5px; padding: 8px 16px; border-radius: 999px; cursor: pointer; border: 1.5px solid color-mix(in srgb, currentColor 35%, transparent); background: transparent; color: inherit; }' +
+    '.tba-bulk-btn.primary { background: #c1652c; border-color: #c1652c; color: #fff; }' +
+    '.tba-bulk-btn.danger { border-color: #d6604f; color: #d6604f; }' +
+    '.tba-bulk-btn.armed { background: #d6604f; border-color: #d6604f; color: #fff; }' +
+    '.tba-bulk-btn:disabled { opacity: 0.4; cursor: not-allowed; }' +
+    '.tba-bulk-pick { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 600; cursor: pointer; opacity: 0.85; }' +
+    '.tba-bulk-check, .tba-bulk-all { width: 17px; height: 17px; accent-color: #c1652c; cursor: pointer; }';
+  document.head.appendChild(style);
+}
+
+function tbaBulkCheckboxHtml(id, label) {
+  tbaEnsureBulkStyles();
+  return '<label class="tba-bulk-pick" onclick="event.stopPropagation()"><input type="checkbox" class="tba-bulk-check" data-id="' +
+    String(id).replace(/"/g, '&quot;') + '">' + (label || 'Select') + '</label>';
+}
+
+// host: the element to put the bar in (before its list); list: the
+// element holding the checkboxes; actions: [{ key, label, kind:
+// 'primary'|'danger'|'', confirm: bool }]; onAction(key, ids) runs
+// with the checked ids. Returns nothing — the page re-renders itself
+// from onAction.
+function tbaMountBulkBar(host, list, actions, onAction) {
+  tbaEnsureBulkStyles();
+  var checks = list.querySelectorAll('.tba-bulk-check');
+  if (checks.length < 2) return;
+
+  var bar = document.createElement('div');
+  bar.className = 'tba-bulk-bar';
+  bar.innerHTML =
+    '<label><input type="checkbox" class="tba-bulk-all"> Select all</label>' +
+    '<span class="tba-bulk-count">0 selected</span>' +
+    '<span class="tba-bulk-actions">' + actions.map(function (a) {
+      return '<button type="button" class="tba-bulk-btn ' + (a.kind || '') + '" data-bulk="' + a.key + '" disabled>' + a.label + '</button>';
+    }).join('') + '</span>';
+  host.insertBefore(bar, host.firstChild);
+
+  var all = bar.querySelector('.tba-bulk-all');
+  var count = bar.querySelector('.tba-bulk-count');
+  var buttons = bar.querySelectorAll('.tba-bulk-btn');
+
+  function selectedIds() {
+    return Array.prototype.filter.call(checks, function (c) { return c.checked; }).map(function (c) { return c.getAttribute('data-id'); });
+  }
+  function refresh() {
+    var n = selectedIds().length;
+    count.textContent = n + ' selected';
+    all.checked = n === checks.length;
+    all.indeterminate = n > 0 && n < checks.length;
+    buttons.forEach(function (b) { b.disabled = n === 0; if (n === 0) disarm(b); });
+  }
+  function disarm(b) {
+    if (b._armedLabel) { b.textContent = b._armedLabel; b.classList.remove('armed'); b._armedLabel = null; clearTimeout(b._armTimer); }
+  }
+
+  all.addEventListener('change', function () {
+    Array.prototype.forEach.call(checks, function (c) { c.checked = all.checked; });
+    refresh();
+  });
+  Array.prototype.forEach.call(checks, function (c) { c.addEventListener('change', refresh); });
+
+  buttons.forEach(function (b) {
+    var action = actions.find(function (a) { return a.key === b.getAttribute('data-bulk'); });
+    b.addEventListener('click', function () {
+      var ids = selectedIds();
+      if (ids.length === 0) return;
+      if (action.confirm && !b._armedLabel) {
+        b._armedLabel = b.textContent;
+        b.textContent = 'Confirm: ' + b.textContent + ' (' + ids.length + ')';
+        b.classList.add('armed');
+        b._armTimer = setTimeout(function () { disarm(b); }, 4000);
+        return;
+      }
+      onAction(action.key, ids);
+    });
+  });
+}
+
 // --- Share links ---
 function tbaBuildShareUrl(page, query) {
   var dir = location.pathname.replace(/[^/]*$/, '');
@@ -2422,11 +2577,12 @@ var TBA_NOTIF_PREF_LABELS = {
   messages: 'Messages, offers, and contracts',
   outreach: 'Outreach, briefs, and saved searches',
   reviews: 'Reviews',
-  verification: 'Verification updates'
+  verification: 'Verification updates',
+  announcements: 'Announcements from the team'
 };
 
 function tbaGetNotifPrefs() {
-  var prefs = { messages: true, outreach: true, reviews: true, verification: true };
+  var prefs = { messages: true, outreach: true, reviews: true, verification: true, announcements: true };
   try {
     var stored = JSON.parse(localStorage.getItem(tbaAccountKey('tba_notif_prefs')) || '{}');
     Object.keys(prefs).forEach(function (k) { if (stored[k] === false) prefs[k] = false; });
@@ -2442,6 +2598,7 @@ function tbaNotificationCategory(id) {
   if (id.indexOf('msg-') === 0) return 'messages';
   if (id.indexOf('review-') === 0) return 'reviews';
   if (id.indexOf('verify-') === 0) return 'verification';
+  if (id.indexOf('announce-') === 0) return 'announcements';
   return 'outreach';
 }
 
@@ -3424,6 +3581,15 @@ function tbaGetNotifications() {
       date: e.at,
       link: 'videos.html#outreach'
     });
+  });
+
+  // Announcements from the team — only ones posted after you joined, and recent.
+  var joined = tbaFindLocalAccount(myUsername);
+  var joinedMs = joined && joined.joinedAt ? new Date(joined.joinedAt).getTime() : 0;
+  tbaGetAnnouncementsForMe().forEach(function (a) {
+    var at = new Date(a.createdAt).getTime();
+    if (at < joinedMs || Date.now() - at > 30 * 24 * 60 * 60 * 1000) return;
+    notifications.push({ id: 'announce-' + a.id, icon: '📢', title: 'Announcement', text: a.title, date: a.createdAt, link: 'announcements.html' });
   });
 
   // Someone joined through your invite link.

@@ -69,7 +69,7 @@
 
 <footer>
   &copy; 2026 THE INTROductory. Built with care by Andre Anderson &amp; team.
-  <span style="margin-left:10px;"><a href="terms.html" style="color:inherit;">Terms</a> &middot; <a href="privacy.html" style="color:inherit;">Privacy</a> &middot; <a href="help.html" style="color:inherit;">Help</a></span>
+  <span style="margin-left:10px;"><a href="terms.html" style="color:inherit;">Terms</a> &middot; <a href="privacy.html" style="color:inherit;">Privacy</a> &middot; <a href="help.html" style="color:inherit;">Help</a> &middot; <a href="announcements.html" style="color:inherit;">News</a></span>
 </footer>
 
 <script>
@@ -471,10 +471,10 @@
   function applicantsHtml(brief) {
     var apps = tbaGetBriefApplications(brief.id);
     if (apps.length === 0) return '<p class="vid-interest-count">No applicants yet.</p>';
-    return '<div class="vid-applicants">' + apps.map(function (a) {
+    return '<div class="applicants-bulk"></div><div class="vid-applicants">' + apps.map(function (a) {
       var u = tbaGetUserByUsername(a.applicant);
       return '<div class="vid-applicant">' +
-        '<div class="vid-applicant-head"><a href="profile.html?u=' + encodeURIComponent(a.applicant) + '">' + escapeHtml(u ? u.name : '@' + a.applicant) + '</a>' +
+        '<div class="vid-applicant-head">' + (a.status === 'pending' ? tbaBulkCheckboxHtml(a.id, '') : '') + '<a href="profile.html?u=' + encodeURIComponent(a.applicant) + '">' + escapeHtml(u ? u.name : '@' + a.applicant) + '</a>' +
         '<span class="vid-status-chip ' + a.status + '">' + a.status + '</span></div>' +
         '<p class="vid-post-desc">' + escapeHtml(a.pitch) + '</p>' +
         (a.status === 'pending'
@@ -585,6 +585,16 @@
       b.addEventListener('click', function () {
         tbaWithdrawBriefApplication(b.getAttribute('data-withdraw'));
         tbaShowToast('Application withdrawn');
+        renderBriefsTab();
+      });
+    });
+    el.querySelectorAll('.vid-applicants').forEach(function (list) {
+      tbaMountBulkBar(list.previousElementSibling, list, [
+        { key: 'accepted', label: 'Accept selected', kind: 'primary' },
+        { key: 'declined', label: 'Decline selected', kind: 'danger', confirm: true }
+      ], function (decision, ids) {
+        var done = ids.filter(function (id) { return tbaDecideBriefApplication(id, decision); }).length;
+        tbaShowToast(done + ' applicant' + (done === 1 ? '' : 's') + ' ' + decision, decision === 'accepted' ? 'success' : undefined);
         renderBriefsTab();
       });
     });

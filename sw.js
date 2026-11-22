@@ -2,10 +2,11 @@
 // installs, and every same-origin request goes network-first (so a
 // deploy is picked up right away) with the cache as the fallback when
 // there's no connection. Bump CACHE to drop everything cached before.
-var CACHE = 'tba-v3';
+var CACHE = 'tba-v4';
 var CORE = [
   "404.html",
   "about.html",
+  "admin-announcements.html",
   "admin-contracts.html",
   "admin-reports.html",
   "admin-signin.html",
@@ -13,6 +14,7 @@ var CORE = [
   "admin-users.html",
   "admin-verifications.html",
   "admin.html",
+  "announcements.html",
   "businesses.html",
   "calendar.html",
   "help.html",

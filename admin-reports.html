@@ -29,6 +29,7 @@
     <a href="admin-verifications.html">Verifications</a>
     <a href="admin-contracts.html">Contracts</a>
     <a href="admin-reports.html" class="active">Reports</a>
+    <a href="admin-announcements.html">Announcements</a>
     <div class="notif-wrap" id="notif-wrap">
       <button type="button" class="notif-bell-btn" id="notif-bell-btn" aria-label="Notifications"></button>
     </div>
@@ -48,11 +49,13 @@
 
   <div class="panel">
     <h2>Open <span id="open-count"></span></h2>
+    <div id="open-bulk"></div>
     <div id="open-list"></div>
   </div>
 
   <div class="panel" id="support" style="margin-top: 20px;">
     <h2>Support Requests <span id="support-count"></span></h2>
+    <div id="support-bulk"></div>
     <div id="support-list"></div>
   </div>
 
@@ -106,7 +109,7 @@
       return (
         '<div class="verify-request-card" data-id="' + escapeHtml(r.id) + '">' +
         '<div class="verify-request-info">' +
-        '<div class="verify-request-name">' + escapeHtml(r.label) + '</div>' +
+        '<div class="verify-request-name">' + tbaBulkCheckboxHtml(r.id, '') + ' ' + escapeHtml(r.label) + '</div>' +
         '<div class="verify-request-meta">' + TARGET_LABELS[r.targetType] + ' · ' + escapeHtml(TBA_REPORT_REASONS[r.reason]) +
         ' · reported by @' + escapeHtml(r.reporter) + ' · ' + formatDate(r.createdAt) + '</div>' +
         '<div class="verify-reason">' + escapeHtml(r.details || 'No details given.') + '</div>' +
@@ -119,6 +122,17 @@
         '</div>'
       );
     }).join('');
+
+    var bulkHost = document.getElementById('open-bulk');
+    bulkHost.innerHTML = '';
+    tbaMountBulkBar(bulkHost, list, [
+      { key: 'dismissed', label: 'Dismiss selected' },
+      { key: 'suspended', label: 'Suspend accounts', kind: 'danger', confirm: true }
+    ], function (decision, ids) {
+      var done = ids.filter(function (id) { return tbaResolveReport(id, decision); }).length;
+      renderAll();
+      tbaShowToast(done + ' report' + (done === 1 ? '' : 's') + ' ' + (decision === 'dismissed' ? 'dismissed' : 'resolved'), decision === 'dismissed' ? null : 'success');
+    });
 
     list.querySelectorAll('button[data-action]').forEach(function (btn) {
       btn.addEventListener('click', function () {
@@ -160,16 +174,24 @@
   function renderSupport() {
     var open = tbaGetSupportRequests().filter(function (r) { return !r.handled; }).reverse();
     document.getElementById('support-count').textContent = '(' + open.length + ')';
+    document.getElementById('support-bulk').innerHTML = '';
     var list = document.getElementById('support-list');
     if (open.length === 0) { list.innerHTML = '<div class="admin-empty">✅ No open support requests.</div>'; return; }
     list.innerHTML = open.map(function (r) {
       return '<div class="verify-request-card" data-id="' + escapeHtml(r.id) + '">' +
         '<div class="verify-request-info">' +
-        '<div class="verify-request-name">' + escapeHtml(TBA_SUPPORT_TOPICS[r.topic]) + '</div>' +
+        '<div class="verify-request-name">' + tbaBulkCheckboxHtml(r.id, '') + ' ' + escapeHtml(TBA_SUPPORT_TOPICS[r.topic]) + '</div>' +
         '<div class="verify-request-meta">' + (r.from ? '@' + escapeHtml(r.from) + ' · ' : '') + escapeHtml(r.email) + ' · ' + formatDate(r.createdAt) + '</div>' +
         '<div class="verify-reason">' + escapeHtml(r.message) + '</div></div>' +
         '<div class="verify-actions"><button type="button" class="btn-neutral" data-handled="' + escapeHtml(r.id) + '">Mark handled</button></div></div>';
     }).join('');
+    var supportBulk = document.getElementById('support-bulk');
+    tbaMountBulkBar(supportBulk, list, [{ key: 'handled', label: 'Mark selected handled', kind: 'primary' }], function (key, ids) {
+      ids.forEach(function (id) { tbaMarkSupportHandled(id); });
+      renderSupport();
+      tbaShowToast(ids.length + ' marked handled', 'success');
+    });
+
     list.querySelectorAll('[data-handled]').forEach(function (b) {
       b.addEventListener('click', function () {
         tbaMarkSupportHandled(b.getAttribute('data-handled'));
