@@ -509,7 +509,7 @@
   var contractState = { view: 'list', selectedThreads: [], editingContractId: null };
 
   function contractStatusLabel(status) {
-    return { draft: 'Draft', sent: 'Sent', revised: 'Revised', signed: 'Signed' }[status] || status;
+    return { draft: 'Draft', sent: 'Sent', revised: 'Revised', signed: 'Shared' }[status] || status;
   }
 
   function contractParticipantNames(contract) {
@@ -754,6 +754,10 @@
   }
 
   function renderSignatureSection(contract) {
+    if (!TBA_SIGNING_ENABLED) {
+      return '<div class="signature-section"><h3>Draft only</h3>' +
+        '<p class="sig-legal-note">This is a drafting aid. Contracts here can\'t be signed and are not legally binding. Use it to agree on the terms, then have a lawyer review it and sign outside this app.</p></div>';
+    }
     if (contract.status === 'draft') return '';
 
     function sigBlock(label, sig, isMe) {
@@ -855,6 +859,7 @@
   }
 
   function wireSignatureForm(contract) {
+    if (!TBA_SIGNING_ENABLED) return;
     if (contract.status === 'draft' || contract.signatures.me) return;
 
     var consentBtn = document.getElementById('esign-consent-btn');
@@ -969,6 +974,7 @@
   // you've signed — the contract only reaches "signed" once every
   // slot (yours plus every participant's) is filled.
   function simulateCounterpartSignatures(id) {
+    if (!TBA_SIGNING_ENABLED) return;
     var contract = tbaGetContract(id);
     if (!contract) return;
 
@@ -1059,7 +1065,7 @@
         tbaAppendMyThreadMessage(username, { from: 'them', type: 'contract', contractId: id, contractName: contract.name, action: 'revised' });
       } else {
         tbaUpdateContract(id, { currentHolder: 'me' });
-        tbaAppendMyThreadMessage(username, { from: 'them', text: 'This looks good on our end — ready to sign when you are.' });
+        tbaAppendMyThreadMessage(username, { from: 'them', text: 'This looks good on our end — happy with this draft.' });
       }
 
       bumpDealProgress(username);
@@ -1099,7 +1105,7 @@
           actionsHtml += '<p class="contract-waiting">Waiting on ' + escapeHtml(names) + ' to review…</p>';
         }
       } else {
-        actionsHtml += '<p class="contract-waiting">Sent to ' + contract.participants.length + ' parties — waiting on signatures.</p>';
+        actionsHtml += '<p class="contract-waiting">Sent to ' + contract.participants.length + ' parties — draft shared.</p>';
       }
     }
     actionsHtml += '<button type="button" class="btn-contract-action btn-download" id="download-contract-btn">Download</button>';

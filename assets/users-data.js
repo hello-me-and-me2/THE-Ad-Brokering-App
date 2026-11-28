@@ -894,7 +894,30 @@ function tbaPickAutoReply() {
 // reader expects `participants: string[]` and a signature keyed by
 // username, so old contracts are upgraded to that shape on read —
 // this keeps contracts saved before the update from crashing the page.
+// Signing is switched off in this version of the site: contracts are
+// drafts to help people write terms down, and can't be signed or be
+// legally binding. (The earlier signing version is kept in git as the
+// archive/with-signing tag.) Anything that looks signed is shown as a
+// shared draft, and the closing line says so.
+var TBA_SIGNING_ENABLED = !!(window.__TBA_FEATURES && window.__TBA_FEATURES.signing);
+var TBA_DRAFT_NOTICE = 'DRAFT ONLY\nThis document is a draft to help the parties write down their terms. It is not signed, cannot be signed in this app, and is not a legally binding agreement. Have it reviewed by a qualified lawyer and sign it outside this app.';
+function tbaDraftifyContract(c) {
+  var out = Object.assign({}, c);
+  out.status = c.status === 'signed' ? 'sent' : c.status;
+  var sigs = {};
+  Object.keys(c.signatures || {}).forEach(function (k) { sigs[k] = null; });
+  out.signatures = sigs;
+  out.versions = (c.versions || []).map(function (v) {
+    return Object.assign({}, v, { text: String(v.text || '').replace(/SIGNATURES\s*\n\s*This Agreement is not binding until signed by [^.]*?below\./g, TBA_DRAFT_NOTICE) });
+  });
+  return out;
+}
+
 function tbaNormalizeContract(c) {
+  if (!TBA_SIGNING_ENABLED) c = tbaDraftifyContract(tbaNormalizeContractShape(c));
+  return tbaNormalizeContractShape(c);
+}
+function tbaNormalizeContractShape(c) {
   if (c.participants) return c;
   var counterpart = c.username;
   var signatures = { me: c.signatures ? c.signatures.me : null };

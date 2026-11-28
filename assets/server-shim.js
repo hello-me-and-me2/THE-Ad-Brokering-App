@@ -107,6 +107,7 @@
   try { Object.defineProperty(window, 'localStorage', { configurable: true, get: function () { return proxy; } }); }
   catch (e) { try { Storage.prototype.getItem = api.getItem; Storage.prototype.setItem = api.setItem; Storage.prototype.removeItem = api.removeItem; } catch (e2) {} }
 
+  window.__TBA_FEATURES = boot.features || {};
   window.__TBA_SERVER = { user: boot.user, admin: !!boot.admin };
   // For the sign-in / account pages: a small wrapper that adds the headers the server requires.
   window.tbaApi = function (path, body) { return post(path, body); };

@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const { startApp, client, signup } = require('./helpers');
 
 let env;
-test.before(async () => { env = await startApp({ limits: { loginPerIpPer10Min: 1000, apiPerIpPerMin: 100000, signupPerIpPerHour: 1000 } }); });
+test.before(async () => { env = await startApp({ featureSigning: 'true', limits: { loginPerIpPer10Min: 1000, apiPerIpPerMin: 100000, signupPerIpPerHour: 1000 } }); });
 test.after(async () => { await env.close(); });
 
 const lastMail = (to) => env.app.mailer.outbox.filter((m) => m.to === to).pop();

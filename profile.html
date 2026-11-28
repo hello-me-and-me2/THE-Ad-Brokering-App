@@ -135,10 +135,11 @@
 
   function renderAccountSection(user) {
     var consented = tbaHasConsentedESign();
+    var showEsign = TBA_SIGNING_ENABLED;
     return (
       '<div class="profile-account-section">' +
       '<h3>Account</h3>' +
-      '<div class="esign-consent-row">' +
+      (!showEsign ? '' : '<div class="esign-consent-row">' +
       '<div>' +
       '<p class="esign-consent-label">Consent to sign documents electronically</p>' +
       '<p class="esign-consent-status">' + (consented
@@ -148,7 +149,7 @@
       (consented
         ? '<button type="button" class="btn-edit" id="withdraw-esign-btn">Withdraw Consent</button>'
         : '') +
-      '</div>' +
+      '</div>') +
       '<div class="esign-consent-row">' +
       '<div><p class="esign-consent-label">Welcome tour</p><p class="esign-consent-status">A quick look around, if you want it again.</p></div>' +
       '<button type="button" class="btn-edit" id="replay-tour-btn">Replay Tour</button>' +

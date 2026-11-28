@@ -340,7 +340,7 @@
     }).join('');
 
     var f = tbaGetMyContractFunnel();
-    var funnelCols = [['Draft', f.draft, 'new'], ['Out for signature', f.sent, 'negotiating'], ['Signed', f.signed, 'accepted'], ['Paid', f.paid, 'closed']];
+    var funnelCols = [['Draft', f.draft, 'new'], ['Shared', f.sent, 'negotiating']];
     var funnelMax = Math.max.apply(null, funnelCols.map(function (c) { return c[1]; }).concat([1]));
     document.getElementById('contract-funnel').innerHTML = funnelCols.map(function (c) {
       var hp = Math.max(6, Math.round((c[1] / funnelMax) * 100));

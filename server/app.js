@@ -151,6 +151,7 @@ function createApp(overrides = {}) {
         if (!Array.isArray(v) || !me) continue;
         data[key] = JSON.stringify(v.filter((it) => policy.mentions(it, me)).map(policy.scrub));
       } else data[key] = JSON.stringify(Array.isArray(v) ? v.map(policy.scrub) : v);
+      if (key === 'tba_contracts' && !config.features.signing && data[key]) data[key] = JSON.stringify(JSON.parse(data[key]).map(draftOnly));
     }
     for (const r of db.prepare("SELECT key, value FROM kv_global WHERE key LIKE 'tba_profile_views_%'").all()) data[r.key] = r.value;
     if (admin) { data.tba_admin_authed = '1'; }
@@ -164,6 +165,14 @@ function createApp(overrides = {}) {
     return data;
   }
 
+  // With signing off, no stored contract can carry a signature or a "signed" status.
+  function draftOnly(c) {
+    if (!c || typeof c !== 'object') return c;
+    const o = Object.assign({}, c);
+    if (o.status === 'signed') o.status = 'sent';
+    if (o.signatures && typeof o.signatures === 'object') { const s = {}; Object.keys(o.signatures).forEach((k) => { s[k] = null; }); o.signatures = s; }
+    return o;
+  }
   function applyOps(session, admin, ops) {
     const me = session && session.username; const values = {}; const rejected = [];
     if (!Array.isArray(ops) || ops.length > 200) throw Object.assign(new Error('bad-ops'), { status: 400 });
@@ -178,6 +187,7 @@ function createApp(overrides = {}) {
           if (rule.kind === 'readonly' || (rule.kind === 'admin' && !admin) || (!admin && !me)) { rejected.push(key); values[key] = canonicalGlobal(key, session, admin); continue; }
           let parsed = null;
           if (val !== null) { try { parsed = JSON.parse(val); } catch (e) { rejected.push(key); continue; } if (parsed === null || typeof parsed !== 'object') { rejected.push(key); continue; } }
+          if (key === 'tba_contracts' && parsed && !config.features.signing) parsed = parsed.map(draftOnly);
           let next;
           if (rule.kind === 'list' && !admin) {
             const cur = readGlobal(key) || [];
@@ -264,7 +274,7 @@ function createApp(overrides = {}) {
         const admin = getSession(req, true); const s = getSession(req, false);
         const adminMode = !!admin && /admin/.test(String(url.searchParams.get('scope') || ''));
         const sess = adminMode ? admin : s;
-        return sendJson(res, 200, { ok: true, user: !adminMode && s ? { username: s.user.username, role: s.user.role } : null, admin: adminMode, csrf: sess ? sess.csrf : null, data: sess ? bootData(adminMode ? { username: null } : s, adminMode) : {} });
+        return sendJson(res, 200, { ok: true, features: config.features, user: !adminMode && s ? { username: s.user.username, role: s.user.role } : null, admin: adminMode, csrf: sess ? sess.csrf : null, data: sess ? bootData(adminMode ? { username: null } : s, adminMode) : {} });
       }
       if (p === '/api/health') return sendJson(res, 200, { ok: true });
       if (p.startsWith('/api/invite/')) {
@@ -456,6 +466,7 @@ function createApp(overrides = {}) {
     }
 
     // e-signature code: generated and checked by the server, sent only to the account's own email.
+    if ((p === '/api/esign/send' || p === '/api/esign/verify') && !config.features.signing) return fail(res, 404, 'feature-disabled');
     if (p === '/api/esign/send') {
       const s = requireUser(req, res, true); if (!s) return;
       if (!limiter.hit('esign:' + s.username, L.esignCodesPerHour, 3600000).ok) return fail(res, 429, 'rate-limited');

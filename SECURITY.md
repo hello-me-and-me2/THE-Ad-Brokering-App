@@ -22,7 +22,7 @@ In production the server **refuses to start** unless `PUBLIC_BASE_URL` is https,
 | 5 | Credential stuffing | scrypt, per-IP + per-account throttling, generic errors | Add Cloudflare/WAF bot protection; consider 2FA |
 | 6 | Open database | Local file, mode 0600, no network port, gitignored | Keep `DATA_DIR` outside the web root; back it up |
 | 7 | Polyfill.io-style CDN scripts | No third-party scripts; CSP `script-src 'self'` + nonce | Don't add `<script src="https://…">` without SRI |
-| 8 | SMS/email pumping | Signing codes: 3/hour, 10-minute expiry, 5 tries, only to the account email | Cap spend at your email/SMS provider |
+| 8 | SMS/email pumping | (Signing is off in the live site; if re-enabled) codes: 3/hour, 10-minute expiry, 5 tries, only to the account email | Cap spend at your email/SMS provider |
 | 9 | Prompt injection | No LLM features | If you add one, treat model input/output as untrusted |
 | 10 | Weak JWT secret | No JWTs: random 256-bit opaque session ids, stored hashed | — |
 | 11 | Race conditions | Unique DB constraints + `BEGIN IMMEDIATE`; parallel-signup test | Several servers → use Postgres, not a SQLite file |

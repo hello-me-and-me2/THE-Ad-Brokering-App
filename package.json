@@ -6,6 +6,6 @@
   "engines": { "node": ">=22.13" },
   "scripts": {
     "start": "node server/start.js",
-    "test": "node --test --test-concurrency=1 server/test/security.test.js"
+    "test": "node --test --test-concurrency=1 server/test/*.test.js"
   }
 }
