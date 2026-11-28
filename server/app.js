@@ -1,0 +1,550 @@
+'use strict';
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { loadConfig } = require('./config');
+const { openDb, tx } = require('./db');
+const sec = require('./security');
+const policy = require('./policy');
+const { createMailer } = require('./mailer');
+const { SEED_USERNAMES } = require('./seeds');
+
+const STATIC_EXT = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.webp': 'image/webp', '.webmanifest': 'application/manifest+json' };
+const PUBLIC_DIRS = new Set(['assets']);
+const ADMIN_PAGE_RE = /^admin(-[a-z]+)?\.html$/;
+
+function createApp(overrides = {}) {
+  const config = loadConfig(overrides);
+  const db = openDb(config);
+  const mailer = createMailer(config);
+  const limiter = new sec.RateLimiter();
+  const L = config.limits;
+  const cookieName = (config.secureCookies ? '__Host-' : '') + 'tba_sid';
+  const adminCookieName = (config.secureCookies ? '__Host-' : '') + 'tba_admin';
+  const origin = new URL(config.publicBaseUrl).origin;
+  const now = () => Date.now();
+  const log = (actor, action, detail) => { try { db.prepare('INSERT INTO audit (at, actor, action, detail) VALUES (?,?,?,?)').run(new Date().toISOString(), actor || null, action, detail ? String(detail).slice(0, 300) : null); } catch (e) { /* never break a request */ } };
+  // A real hash to compare against when the account doesn't exist, so "no such user" and "wrong password" take the same time.
+  let dummyHash = null;
+  const getDummy = async () => dummyHash || (dummyHash = await sec.hashPassword('not-a-real-password', config.scrypt));
+
+  // ---------- request helpers ----------
+  function clientIp(req) {
+    const fwd = String(req.headers['x-forwarded-for'] || '').split(',').map((s) => s.trim()).filter(Boolean);
+    if (config.trustProxy > 0 && fwd.length) return fwd[Math.max(0, fwd.length - config.trustProxy)] || req.socket.remoteAddress;
+    return req.socket.remoteAddress || 'unknown';
+  }
+  function parseCookies(req) {
+    const out = {};
+    String(req.headers.cookie || '').split(';').forEach((p) => { const i = p.indexOf('='); if (i > 0) out[p.slice(0, i).trim()] = p.slice(i + 1).trim(); });
+    return out;
+  }
+  function setCookie(res, name, value, maxAgeSec) {
+    const parts = [name + '=' + value, 'Path=/', 'HttpOnly', 'SameSite=Lax'];
+    if (config.secureCookies) parts.push('Secure');
+    parts.push('Max-Age=' + maxAgeSec);
+    const prev = res.getHeader('Set-Cookie');
+    const list = prev ? [].concat(prev) : [];
+    list.push(parts.join('; '));
+    res.setHeader('Set-Cookie', list);
+  }
+  const clearCookie = (res, name) => setCookie(res, name, '', 0);
+
+  function securityHeaders(res, nonce) {
+    const csp = ["default-src 'self'", "script-src 'self'" + (nonce ? " 'nonce-" + nonce + "'" : ''), "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com", 'font-src https://fonts.gstatic.com', "img-src 'self' data: blob: https:", "media-src 'self' data: blob: https:", "frame-src https://www.youtube-nocookie.com https://www.tiktok.com", "connect-src 'self'", "frame-ancestors 'none'", "base-uri 'self'", "form-action 'self'", "object-src 'none'"].join('; ');
+    res.setHeader('Content-Security-Policy', csp);
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(self), microphone=(), geolocation=(), payment=(), usb=()');
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+    res.setHeader('X-Permitted-Cross-Domain-Policies', 'none');
+    res.removeHeader('X-Powered-By');
+    if (config.secureCookies) res.setHeader('Strict-Transport-Security', 'max-age=63072000; includeSubDomains');
+  }
+
+  function send(res, status, body, headers) {
+    const buf = Buffer.isBuffer(body) ? body : Buffer.from(body);
+    res.writeHead(status, Object.assign({ 'Content-Length': buf.length }, headers || {}));
+    res.end(buf);
+  }
+  const sendJson = (res, status, obj) => send(res, status, JSON.stringify(obj), { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+  const fail = (res, status, error, extra) => sendJson(res, status, Object.assign({ ok: false, error }, extra || {}));
+
+  function readBody(req, res, max) {
+    return new Promise((resolve, reject) => {
+      const ct = String(req.headers['content-type'] || '');
+      if (!/^application\/json\b/i.test(ct)) return reject(Object.assign(new Error('unsupported'), { status: 415 }));
+      const chunks = []; let size = 0;
+      let over = false;
+      req.on('data', (c) => { if (over) return; size += c.length; if (size > max) { over = true; chunks.length = 0; res.setHeader('Connection', 'close'); reject(Object.assign(new Error('too-large'), { status: 413 })); } else chunks.push(c); });
+      req.on('end', () => {
+        if (over) return;
+        try {
+          const text = Buffer.concat(chunks).toString('utf8') || '{}';
+          const obj = JSON.parse(text);
+          if (!obj || typeof obj !== 'object' || Array.isArray(obj)) throw new Error('shape');
+          resolve(obj);
+        } catch (e) { reject(Object.assign(new Error('bad-json'), { status: 400 })); }
+      });
+      req.on('error', reject);
+    });
+  }
+
+  // ---------- sessions ----------
+  function createSession(res, username, isAdmin) {
+    const id = sec.randomToken(32); const csrf = sec.randomToken(24); const t = now();
+    db.prepare('INSERT INTO sessions (id_hash, username, is_admin, csrf, created_at, last_seen) VALUES (?,?,?,?,?,?)').run(sec.sha256(id), username || null, isAdmin ? 1 : 0, csrf, t, t);
+    const ttl = isAdmin ? config.adminSessionTtlMs : config.sessionTtlMs;
+    setCookie(res, isAdmin ? adminCookieName : cookieName, id, Math.floor(ttl / 1000));
+    return { csrf };
+  }
+  function getSession(req, admin) {
+    const id = parseCookies(req)[admin ? adminCookieName : cookieName];
+    if (!id || id.length > 100) return null;
+    const row = db.prepare('SELECT * FROM sessions WHERE id_hash = ? AND is_admin = ?').get(sec.sha256(id), admin ? 1 : 0);
+    if (!row) return null;
+    const t = now(); const ttl = admin ? config.adminSessionTtlMs : config.sessionTtlMs; const idle = admin ? 30 * 60000 : config.sessionIdleMs;
+    if (t - row.created_at > ttl || t - row.last_seen > idle) { db.prepare('DELETE FROM sessions WHERE id_hash = ?').run(row.id_hash); return null; }
+    if (t - row.last_seen > 60000) db.prepare('UPDATE sessions SET last_seen = ? WHERE id_hash = ?').run(t, row.id_hash);
+    if (!admin) {
+      const acct = db.prepare('SELECT username, role, email, email_verified, created_at FROM accounts WHERE username = ?').get(row.username);
+      if (!acct) return null;
+      return { idHash: row.id_hash, csrf: row.csrf, user: acct, username: acct.username, admin: false };
+    }
+    return { idHash: row.id_hash, csrf: row.csrf, admin: true, username: null };
+  }
+  const endSession = (req, admin) => { const id = parseCookies(req)[admin ? adminCookieName : cookieName]; if (id) db.prepare('DELETE FROM sessions WHERE id_hash = ?').run(sec.sha256(id)); };
+  const revokeAllFor = (username, exceptHash) => db.prepare('DELETE FROM sessions WHERE username = ? AND id_hash != ?').run(username, exceptHash || '');
+
+  // ---------- CSRF / origin ----------
+  function sameOriginOk(req) {
+    const o = req.headers.origin;
+    if (o) return o === origin;
+    const site = req.headers['sec-fetch-site'];
+    if (site) return site === 'same-origin' || site === 'none';
+    return false; // a state-changing request with no origin evidence is refused
+  }
+
+  // ---------- data composition ----------
+  const accountPublic = (a, withEmail) => { const o = { username: a.username, role: a.role, joinedAt: a.created_at }; if (withEmail) { o.email = a.email; o.emailVerified = !!a.email_verified; } return o; };
+  function readGlobal(key) { const r = db.prepare('SELECT value FROM kv_global WHERE key = ?').get(key); if (!r) return null; try { return JSON.parse(r.value); } catch (e) { return null; } }
+
+  function bootData(session, admin) {
+    const data = {};
+    const me = session && session.username;
+    const accounts = db.prepare('SELECT username, role, email, email_verified, created_at FROM accounts ORDER BY created_at').all();
+    data.tba_local_accounts = JSON.stringify(accounts.map((a) => accountPublic(a, admin)));
+    for (const r of db.prepare('SELECT username, key, value FROM kv_private').all()) {
+      const base = policy.privateKeyFor(r.key, r.username);
+      if (!base || policy.HIDDEN_BASES.has(base)) continue;
+      if (admin || (me && r.username.toLowerCase() === me.toLowerCase()) || policy.PUBLIC_BASES.has(base)) data[r.key] = r.value;
+    }
+    for (const [key, rule] of Object.entries(policy.GLOBALS)) {
+      if (key === 'tba_local_accounts' || rule.read === 'none') continue;
+      const v = readGlobal(key);
+      if (v === null) continue;
+      if (rule.read === 'admin' && !admin) continue;
+      if (rule.read === 'involved' && !admin) {
+        if (!Array.isArray(v) || !me) continue;
+        data[key] = JSON.stringify(v.filter((it) => policy.mentions(it, me)).map(policy.scrub));
+      } else data[key] = JSON.stringify(Array.isArray(v) ? v.map(policy.scrub) : v);
+    }
+    for (const r of db.prepare("SELECT key, value FROM kv_global WHERE key LIKE 'tba_profile_views_%'").all()) data[r.key] = r.value;
+    if (admin) { data.tba_admin_authed = '1'; }
+    else if (me) {
+      data.tba_authed = '1'; data.tba_username = session.user.username; data.tba_role = session.user.role;
+      data['tba_email_' + me.toLowerCase()] = session.user.email;
+      data['tba_email_verified_' + me.toLowerCase()] = session.user.email_verified ? '1' : '0';
+      data['tba_plan_' + me.toLowerCase()] = JSON.stringify(config.plan);
+      data.tba_terms_accepted = '1';
+    }
+    return data;
+  }
+
+  function applyOps(session, admin, ops) {
+    const me = session && session.username; const values = {}; const rejected = [];
+    if (!Array.isArray(ops) || ops.length > 200) throw Object.assign(new Error('bad-ops'), { status: 400 });
+    tx(db, () => {
+      for (const op of ops) {
+        const key = op && typeof op.k === 'string' ? op.k : null; const val = op && (typeof op.v === 'string' || op.v === null) ? op.v : undefined;
+        if (!key || key.length > 120 || val === undefined || !/^tba_[A-Za-z0-9_]+$/.test(key)) { rejected.push(String(key)); continue; }
+        if (val !== null && Buffer.byteLength(val) > policy.MAX_VALUE_BYTES) { rejected.push(key); continue; }
+        if (policy.LOCAL_ONLY.has(key)) continue;
+        const rule = policy.GLOBALS[key];
+        if (rule) {
+          if (rule.kind === 'readonly' || (rule.kind === 'admin' && !admin) || (!admin && !me)) { rejected.push(key); values[key] = canonicalGlobal(key, session, admin); continue; }
+          let parsed = null;
+          if (val !== null) { try { parsed = JSON.parse(val); } catch (e) { rejected.push(key); continue; } if (parsed === null || typeof parsed !== 'object') { rejected.push(key); continue; } }
+          let next;
+          if (rule.kind === 'list' && !admin) {
+            const cur = readGlobal(key) || [];
+            try { next = policy.mergeList(Array.isArray(cur) ? cur : [], parsed === null ? [] : parsed, me); } catch (e) { rejected.push(key); continue; }
+          } else next = parsed;
+          if (next === null) db.prepare('DELETE FROM kv_global WHERE key = ?').run(key);
+          else {
+            const text = JSON.stringify(next);
+            if (Buffer.byteLength(text) > policy.MAX_GLOBAL_BYTES) { rejected.push(key); continue; }
+            db.prepare('INSERT INTO kv_global (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, text);
+          }
+          values[key] = canonicalGlobal(key, session, admin);
+          continue;
+        }
+        if (policy.OPEN_PREFIXES.some((p) => key.startsWith(p))) {
+          if (!me && !admin) { rejected.push(key); continue; }
+          if (val === null) db.prepare('DELETE FROM kv_global WHERE key = ?').run(key);
+          else db.prepare('INSERT INTO kv_global (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, val);
+          continue;
+        }
+        // per-account key
+        let owner = null; let base = null;
+        if (me) { base = policy.privateKeyFor(key, me); if (base) owner = me; }
+        if (!owner && admin) {
+          for (const a of db.prepare('SELECT username FROM accounts').all()) { const b = policy.privateKeyFor(key, a.username); if (b) { owner = a.username; base = b; break; } }
+        }
+        if (!owner) { rejected.push(key); continue; }
+        if (!admin && (policy.HIDDEN_BASES.has(base) || ['tba_email', 'tba_plan', 'tba_email_verified'].includes(base))) { rejected.push(key); values[key] = canonicalPrivate(owner, key); continue; }
+        if (!admin && base === 'tba_verification_status' && val !== 'pending' && val !== null) { rejected.push(key); values[key] = canonicalPrivate(owner, key); continue; }
+        if (val === null) { db.prepare('DELETE FROM kv_private WHERE username = ? AND key = ?').run(owner, key); continue; }
+        const used = db.prepare('SELECT COALESCE(SUM(LENGTH(value)),0) AS n FROM kv_private WHERE username = ? AND key != ?').get(owner, key).n;
+        if (used + Buffer.byteLength(val) > policy.MAX_USER_BYTES) { rejected.push(key); continue; }
+        db.prepare('INSERT INTO kv_private (username, key, value) VALUES (?,?,?) ON CONFLICT(username, key) DO UPDATE SET value = excluded.value').run(owner, key, val);
+      }
+    });
+    return { values, rejected };
+  }
+  function canonicalPrivate(owner, key) { const r = db.prepare('SELECT value FROM kv_private WHERE username = ? AND key = ?').get(owner, key); return r ? r.value : null; }
+  function canonicalGlobal(key, session, admin) {
+    const v = readGlobal(key); if (v === null) return null;
+    const rule = policy.GLOBALS[key];
+    if (!admin && rule.read === 'involved') return JSON.stringify((Array.isArray(v) ? v : []).filter((it) => policy.mentions(it, session.username)).map(policy.scrub));
+    return JSON.stringify(Array.isArray(v) ? v.map(policy.scrub) : v);
+  }
+
+  // ---------- email flows ----------
+  function issueToken(kind, username, ttlMs) {
+    const raw = sec.randomToken(32);
+    db.prepare('INSERT INTO tokens (hash, kind, username, expires_at) VALUES (?,?,?,?)').run(sec.sha256(raw), kind, username, now() + ttlMs);
+    return raw;
+  }
+  function consumeToken(kind, raw) {
+    if (typeof raw !== 'string' || raw.length > 100) return null;
+    return tx(db, () => {
+      const row = db.prepare('SELECT * FROM tokens WHERE hash = ? AND kind = ?').get(sec.sha256(raw), kind);
+      if (!row || row.used || row.expires_at < now()) return null;
+      db.prepare('UPDATE tokens SET used = 1 WHERE hash = ?').run(row.hash);
+      return row;
+    });
+  }
+  // Every link goes through PUBLIC_BASE_URL — never the Host header — so a forged Host can't poison a reset email.
+  const mailLater = (m) => { mailer.send(m).catch((e) => log(null, 'mail-failed', e.message)); };
+  function sendVerification(acct) {
+    const t = issueToken('verify', acct.username, 24 * 3600000);
+    mailLater({ to: acct.email, subject: 'Confirm your email — THE INTROductory', text: 'Hi ' + acct.username + ',\n\nConfirm your email address:\n' + config.publicBaseUrl + '/login.html?verify=' + t + '\n\nThis link works once and expires in 24 hours. If you didn\'t sign up, ignore this email.' });
+  }
+
+  const AUTH_FAIL = 'Incorrect username/email or password.';
+  const requireUser = (req, res, needVerified) => {
+    const s = getSession(req, false);
+    if (!s) { fail(res, 401, 'unauthenticated'); return null; }
+    if (needVerified && !s.user.email_verified) { fail(res, 403, 'email-unverified'); return null; }
+    return s;
+  };
+
+  // ---------- API ----------
+  async function api(req, res, url) {
+    const ip = clientIp(req);
+    const method = req.method; const p = url.pathname;
+    if (!limiter.hit('api:' + ip, L.apiPerIpPerMin, 60000).ok) return fail(res, 429, 'rate-limited');
+
+    if (method === 'GET') {
+      if (p === '/api/boot') {
+        const admin = getSession(req, true); const s = getSession(req, false);
+        const adminMode = !!admin && /admin/.test(String(url.searchParams.get('scope') || ''));
+        const sess = adminMode ? admin : s;
+        return sendJson(res, 200, { ok: true, user: !adminMode && s ? { username: s.user.username, role: s.user.role } : null, admin: adminMode, csrf: sess ? sess.csrf : null, data: sess ? bootData(adminMode ? { username: null } : s, adminMode) : {} });
+      }
+      if (p === '/api/health') return sendJson(res, 200, { ok: true });
+      if (p.startsWith('/api/invite/')) {
+        const name = decodeURIComponent(p.slice(12));
+        if (!sec.validUsername(name)) return fail(res, 404, 'not-found');
+        const a = db.prepare('SELECT username, role FROM accounts WHERE username = ?').get(name);
+        return a ? sendJson(res, 200, { ok: true, username: a.username, role: a.role }) : fail(res, 404, 'not-found');
+      }
+      if (p === '/api/account/export') {
+        const s = requireUser(req, res); if (!s) return;
+        const rows = db.prepare('SELECT key, value FROM kv_private WHERE username = ?').all(s.username);
+        const out = { account: { username: s.user.username, email: s.user.email, role: s.user.role, joinedAt: s.user.created_at }, data: {} };
+        rows.forEach((r) => { if (!policy.HIDDEN_BASES.has(policy.privateKeyFor(r.key, s.username))) out.data[r.key] = r.value; });
+        return sendJson(res, 200, out);
+      }
+      return fail(res, 404, 'not-found');
+    }
+    if (method !== 'POST') return fail(res, 405, 'method-not-allowed');
+
+    // ---- state-changing requests: same-origin + JSON + custom header ----
+    if (!sameOriginOk(req)) return fail(res, 403, 'bad-origin');
+    if (req.headers['x-tba'] !== '1') return fail(res, 403, 'bad-request');
+    let body;
+    try { body = await readBody(req, res, p === '/api/kv' ? 5 * 1024 * 1024 : 32 * 1024); } catch (e) { return fail(res, e.status || 400, e.message); }
+    const needCsrf = !['/api/login', '/api/signup', '/api/forgot', '/api/reset', '/api/verify-email', '/api/admin/login'].includes(p);
+    if (needCsrf) {
+      const s = getSession(req, p.startsWith('/api/admin/') || (p === '/api/kv' && body.scope === 'admin'));
+      if (!s || !body || typeof req.headers['x-csrf-token'] !== 'string' || !sec.safeEqual(req.headers['x-csrf-token'], s.csrf)) return fail(res, 403, 'bad-csrf');
+    }
+
+    if (p === '/api/signup') {
+      if (!limiter.hit('signup:' + ip, L.signupPerIpPerHour, 3600000).ok) return fail(res, 429, 'rate-limited');
+      const { email, username, password, role } = body;
+      if (!sec.validEmail(email)) return fail(res, 400, 'invalid-email');
+      if (!sec.validUsername(username)) return fail(res, 400, 'invalid-username');
+      if (!['influencer', 'business'].includes(role)) return fail(res, 400, 'invalid-role');
+      if (body.termsAccepted !== true) return fail(res, 400, 'terms-required');
+      const pw = sec.passwordProblem(password, { username, email });
+      if (pw) return fail(res, 400, 'weak-password', { reason: pw });
+      if (sec.RESERVED_USERNAMES.has(username.toLowerCase()) || SEED_USERNAMES.includes(username.toLowerCase())) return fail(res, 409, 'username-taken');
+      const hash = await sec.hashPassword(password, config.scrypt);
+      const result = tx(db, () => {
+        if (db.prepare('SELECT 1 FROM accounts WHERE username = ?').get(username)) return 'username-taken';
+        const byEmail = db.prepare('SELECT username, email_verified FROM accounts WHERE email = ?').get(email);
+        if (byEmail && byEmail.email_verified) return 'email-taken';
+        // An unverified claim never blocks the real owner (stops pre-hijacking): the new, verifiable sign-up wins.
+        if (byEmail) { db.prepare('DELETE FROM sessions WHERE username = ?').run(byEmail.username); db.prepare('DELETE FROM kv_private WHERE username = ?').run(byEmail.username); db.prepare('DELETE FROM accounts WHERE username = ?').run(byEmail.username); }
+        db.prepare('INSERT INTO accounts (username, display, email, pw_hash, role, created_at) VALUES (?,?,?,?,?,?)').run(username, username, email.toLowerCase(), hash, role, new Date().toISOString());
+        return 'ok';
+      });
+      if (result === 'username-taken') return fail(res, 409, 'username-taken');
+      if (result === 'email-taken') { return fail(res, 400, 'signup-failed'); }
+      const acct = db.prepare('SELECT * FROM accounts WHERE username = ?').get(username);
+      if (typeof body.invite === 'string' && sec.validUsername(body.invite)) { /* referral is recorded client-side through the open tba_referrals collection */ }
+      sendVerification(acct);
+      log(username, 'signup');
+      endSession(req, false);
+      const { csrf } = createSession(res, acct.username, false);
+      return sendJson(res, 200, { ok: true, csrf, username: acct.username, role: acct.role });
+    }
+
+    if (p === '/api/login') {
+      const ident = String(body.identifier || '').trim().toLowerCase(); const password = typeof body.password === 'string' ? body.password : '';
+      if (!ident || ident.length > 254 || !password || password.length > 256) return fail(res, 400, 'bad-request');
+      if (!limiter.hit('login-ip:' + ip, L.loginPerIpPer10Min, 600000).ok) return fail(res, 429, 'rate-limited');
+      const lockKey = 'login-id:' + ident + ':' + ip;
+      if (!limiter.peek(lockKey, L.loginFailsBeforeLock, L.lockMs)) return fail(res, 429, 'rate-limited');
+      const acct = db.prepare('SELECT * FROM accounts WHERE username = ? OR email = ?').get(ident, ident);
+      const ok = await sec.verifyPassword(password, acct ? acct.pw_hash : await getDummy());
+      if (!acct || !ok) { limiter.hit(lockKey, L.loginFailsBeforeLock, L.lockMs); log(null, 'login-failed', ident.slice(0, 40)); return fail(res, 401, 'invalid-credentials', { message: AUTH_FAIL }); }
+      limiter.reset(lockKey);
+      endSession(req, false); // new session id on every login (no fixation)
+      const { csrf } = createSession(res, acct.username, false);
+      log(acct.username, 'login');
+      return sendJson(res, 200, { ok: true, csrf, username: acct.username, role: acct.role });
+    }
+
+    if (p === '/api/forgot') {
+      const ident = String(body.identifier || '').trim().toLowerCase();
+      const gen = () => sendJson(res, 200, { ok: true }); // identical whether or not the account exists
+      if (!ident || ident.length > 254) return gen();
+      if (!limiter.hit('forgot-ip:' + ip, L.forgotPerIpPerHour, 3600000).ok) return gen();
+      if (!limiter.hit('forgot-id:' + ident, L.forgotPerIdPerHour, 3600000).ok) return gen();
+      const acct = db.prepare('SELECT * FROM accounts WHERE username = ? OR email = ?').get(ident, ident);
+      if (acct) {
+        const t = issueToken('reset', acct.username, 3600000);
+        mailLater({ to: acct.email, subject: 'Reset your password — THE INTROductory', text: 'Reset your password:\n' + config.publicBaseUrl + '/login.html?reset=' + t + '\n\nThis link works once and expires in 1 hour. If you didn\'t ask for this, ignore this email — your password hasn\'t changed.' });
+      }
+      return gen();
+    }
+
+    if (p === '/api/reset') {
+      const pwErr = (a) => sec.passwordProblem(body.password, { username: a && a.username, email: a && a.email });
+      const peek = db.prepare('SELECT username FROM tokens WHERE hash = ? AND kind = ?').get(sec.sha256(String(body.token || '')), 'reset');
+      const acct0 = peek && db.prepare('SELECT * FROM accounts WHERE username = ?').get(peek.username);
+      const pw = pwErr(acct0);
+      if (pw) return fail(res, 400, 'weak-password', { reason: pw });
+      const row = consumeToken('reset', body.token);
+      if (!row) return fail(res, 400, 'invalid-token');
+      const hash = await sec.hashPassword(body.password, config.scrypt);
+      db.prepare('UPDATE accounts SET pw_hash = ?, failed_logins = 0, email_verified = 1 WHERE username = ?').run(hash, row.username);
+      revokeAllFor(row.username); // a reset signs every device out
+      log(row.username, 'password-reset');
+      return sendJson(res, 200, { ok: true });
+    }
+
+    if (p === '/api/verify-email') {
+      const row = consumeToken('verify', body.token);
+      if (!row) return fail(res, 400, 'invalid-token');
+      db.prepare('UPDATE accounts SET email_verified = 1 WHERE username = ?').run(row.username);
+      return sendJson(res, 200, { ok: true });
+    }
+
+    if (p === '/api/admin/login') {
+      if (!limiter.hit('admin-ip:' + ip, 8, 900000).ok) return fail(res, 429, 'rate-limited');
+      const email = String(body.email || '').trim().toLowerCase(); const password = typeof body.password === 'string' ? body.password : '';
+      let ok = false;
+      const stored = config.adminPasswordHash || (config.adminPassword ? await sec.hashPassword(config.adminPassword, config.scrypt) : '');
+      const passOk = await sec.verifyPassword(password, stored || await getDummy());
+      ok = !!stored && !!config.adminEmail && sec.safeEqual(email, config.adminEmail) && passOk;
+      if (!ok) { log(null, 'admin-login-failed'); return fail(res, 401, 'invalid-credentials', { message: 'Those credentials don\'t match.' }); }
+      endSession(req, true);
+      const { csrf } = createSession(res, null, true);
+      log('admin', 'admin-login');
+      return sendJson(res, 200, { ok: true, csrf });
+    }
+    if (p === '/api/admin/logout') { endSession(req, true); clearCookie(res, adminCookieName); return sendJson(res, 200, { ok: true }); }
+
+    if (p === '/api/logout') { endSession(req, false); clearCookie(res, cookieName); return sendJson(res, 200, { ok: true }); }
+
+    if (p === '/api/kv') {
+      const admin = getSession(req, true); const s = getSession(req, false);
+      const useAdmin = !!admin && body.scope === 'admin';
+      const sess = useAdmin ? admin : s;
+      if (!sess) return fail(res, 401, 'unauthenticated');
+      if (!limiter.hit('kv:' + sess.idHash, L.kvOpsPerSessionPerMin, 60000).ok) return fail(res, 429, 'rate-limited');
+      try { const r = applyOps(useAdmin ? { username: null } : s, useAdmin, body.ops); return sendJson(res, 200, { ok: true, values: r.values, rejected: r.rejected }); }
+      catch (e) { return fail(res, e.status || 500, e.message); }
+    }
+
+    if (p === '/api/account/password') {
+      const s = requireUser(req, res); if (!s) return;
+      const acct = db.prepare('SELECT * FROM accounts WHERE username = ?').get(s.username);
+      if (!(await sec.verifyPassword(String(body.current || ''), acct.pw_hash))) return fail(res, 403, 'wrong-password');
+      const pw = sec.passwordProblem(body.next, { username: acct.username, email: acct.email });
+      if (pw) return fail(res, 400, 'weak-password', { reason: pw });
+      db.prepare('UPDATE accounts SET pw_hash = ? WHERE username = ?').run(await sec.hashPassword(body.next, config.scrypt), acct.username);
+      revokeAllFor(acct.username, s.idHash);
+      return sendJson(res, 200, { ok: true });
+    }
+    if (p === '/api/account/email') {
+      const s = requireUser(req, res); if (!s) return;
+      const acct = db.prepare('SELECT * FROM accounts WHERE username = ?').get(s.username);
+      if (!(await sec.verifyPassword(String(body.password || ''), acct.pw_hash))) return fail(res, 403, 'wrong-password');
+      if (!sec.validEmail(body.email)) return fail(res, 400, 'invalid-email');
+      try { db.prepare('UPDATE accounts SET email = ?, email_verified = 0 WHERE username = ?').run(body.email.toLowerCase(), acct.username); }
+      catch (e) { return fail(res, 400, 'update-failed'); }
+      sendVerification(db.prepare('SELECT * FROM accounts WHERE username = ?').get(acct.username));
+      return sendJson(res, 200, { ok: true });
+    }
+    if (p === '/api/account/resend-verification') {
+      const s = requireUser(req, res); if (!s) return;
+      if (!limiter.hit('resend:' + s.username, 3, 3600000).ok) return fail(res, 429, 'rate-limited');
+      if (!s.user.email_verified) sendVerification(db.prepare('SELECT * FROM accounts WHERE username = ?').get(s.username));
+      return sendJson(res, 200, { ok: true });
+    }
+    if (p === '/api/account/delete') {
+      const s = requireUser(req, res); if (!s) return;
+      const acct = db.prepare('SELECT * FROM accounts WHERE username = ?').get(s.username);
+      if (!(await sec.verifyPassword(String(body.password || ''), acct.pw_hash))) return fail(res, 403, 'wrong-password');
+      tx(db, () => {
+        db.prepare('DELETE FROM sessions WHERE username = ?').run(acct.username);
+        db.prepare('DELETE FROM kv_private WHERE username = ?').run(acct.username);
+        // Remove what they published (posts, briefs, reviews, applications...) — but never other people's items.
+        const OWN = ['author', 'owner', 'from', 'reporter', 'sender', 'username', 'applicant', 'by', 'createdBy', 'authorUsername', 'fromUsername'];
+        for (const [gk, rule] of Object.entries(policy.GLOBALS)) {
+          if (rule.kind !== 'list') continue;
+          const cur = readGlobal(gk); if (!Array.isArray(cur)) continue;
+          const kept = cur.filter((it) => !(it && OWN.some((f) => typeof it[f] === 'string' && it[f].toLowerCase() === acct.username.toLowerCase())));
+          if (kept.length !== cur.length) db.prepare('UPDATE kv_global SET value = ? WHERE key = ?').run(JSON.stringify(kept), gk);
+        }
+        db.prepare('DELETE FROM kv_global WHERE key = ?').run('tba_profile_views_' + acct.username.toLowerCase());
+        db.prepare('DELETE FROM tokens WHERE username = ?').run(acct.username);
+        db.prepare('DELETE FROM esign_codes WHERE username = ?').run(acct.username);
+        db.prepare('DELETE FROM accounts WHERE username = ?').run(acct.username);
+      });
+      clearCookie(res, cookieName); log(acct.username, 'account-deleted');
+      return sendJson(res, 200, { ok: true });
+    }
+
+    // e-signature code: generated and checked by the server, sent only to the account's own email.
+    if (p === '/api/esign/send') {
+      const s = requireUser(req, res, true); if (!s) return;
+      if (!limiter.hit('esign:' + s.username, L.esignCodesPerHour, 3600000).ok) return fail(res, 429, 'rate-limited');
+      const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+      db.prepare('INSERT INTO esign_codes (username, code_hash, expires_at, attempts, verified_until) VALUES (?,?,?,0,0) ON CONFLICT(username) DO UPDATE SET code_hash = excluded.code_hash, expires_at = excluded.expires_at, attempts = 0, verified_until = 0').run(s.username, sec.sha256(s.username.toLowerCase() + ':' + code), now() + 10 * 60000);
+      mailLater({ to: s.user.email, subject: 'Your signing code — THE INTROductory', text: 'Your signing code is ' + code + '. It expires in 10 minutes. If you didn\'t request it, don\'t share it with anyone.' });
+      return sendJson(res, 200, { ok: true });
+    }
+    if (p === '/api/esign/verify') {
+      const s = requireUser(req, res, true); if (!s) return;
+      const row = db.prepare('SELECT * FROM esign_codes WHERE username = ?').get(s.username);
+      if (!row || row.expires_at < now() || row.attempts >= 5) return fail(res, 400, 'invalid-code');
+      db.prepare('UPDATE esign_codes SET attempts = attempts + 1 WHERE username = ?').run(s.username);
+      if (!sec.safeEqual(sec.sha256(s.username.toLowerCase() + ':' + String(body.code || '')), row.code_hash)) return fail(res, 400, 'invalid-code');
+      db.prepare('UPDATE esign_codes SET verified_until = ?, code_hash = ? WHERE username = ?').run(now() + 10 * 60000, sec.randomToken(8), s.username);
+      return sendJson(res, 200, { ok: true });
+    }
+    return fail(res, 404, 'not-found');
+  }
+
+  // ---------- static pages ----------
+  function resolveStatic(pathname) {
+    let rel;
+    try { rel = decodeURIComponent(pathname); } catch (e) { return null; }
+    if (rel.includes('\0') || rel.includes('\\')) return null;
+    if (rel === '/') rel = '/index.html';
+    const parts = rel.split('/').filter(Boolean);
+    if (parts.some((s) => s.startsWith('.') || s === '..')) return null; // .git, .env, traversal
+    if (parts.length === 1) { /* root file */ } else if (!(parts.length >= 2 && PUBLIC_DIRS.has(parts[0]))) return null;
+    const ext = path.extname(parts[parts.length - 1]).toLowerCase();
+    if (!STATIC_EXT[ext]) return null;
+    const full = path.resolve(config.staticRoot, ...parts);
+    if (!full.startsWith(config.staticRoot + path.sep)) return null;
+    return { full, ext, name: parts[parts.length - 1], parts };
+  }
+
+  function servePage(req, res, f) {
+    const html = fs.readFileSync(f.full, 'utf8');
+    const admin = getSession(req, true); const s = getSession(req, false);
+    const isAdminPage = ADMIN_PAGE_RE.test(f.name) && f.name !== 'admin-signin.html';
+    const needsAuth = !isAdminPage && /["']tba_authed["']\)\)\s*\{\s*location\.replace/.test(html);
+    if (isAdminPage && !admin) { res.writeHead(302, { Location: '/admin-signin.html', 'Cache-Control': 'no-store' }); return res.end(); }
+    if (needsAuth && !s) { res.writeHead(302, { Location: '/index.html', 'Cache-Control': 'no-store' }); return res.end(); }
+    const nonce = crypto.randomBytes(16).toString('base64');
+    securityHeaders(res, nonce);
+    const scope = isAdminPage || f.name === 'admin-signin.html' ? '?scope=admin' : '';
+    let out = html.replace(/<script(?![^>]*\bnonce=)/g, '<script nonce="' + nonce + '"');
+    out = out.replace(/<head([^>]*)>/i, '<head$1><script nonce="' + nonce + '" src="assets/server-shim.js' + (scope ? '?scope=admin' : '') + '"></script>');
+    send(res, 200, out, { 'Content-Type': STATIC_EXT['.html'], 'Cache-Control': 'no-store' });
+  }
+
+  function serveStatic(req, res, url) {
+    const f = resolveStatic(url.pathname);
+    let stat = null;
+    if (f) { try { stat = fs.statSync(f.full); } catch (e) { stat = null; } }
+    if (!f || !stat || !stat.isFile()) {
+      securityHeaders(res, null);
+      const nf = path.join(config.staticRoot, '404.html');
+      if (fs.existsSync(nf)) return send(res, 404, fs.readFileSync(nf), { 'Content-Type': STATIC_EXT['.html'], 'Cache-Control': 'no-store' });
+      return send(res, 404, 'Not found', { 'Content-Type': 'text/plain; charset=utf-8' });
+    }
+    if (f.ext === '.html') return servePage(req, res, f);
+    securityHeaders(res, null);
+    const noCache = f.name === 'sw.js' || f.name === 'server-shim.js';
+    send(res, 200, req.method === 'HEAD' ? '' : fs.readFileSync(f.full), { 'Content-Type': STATIC_EXT[f.ext], 'Cache-Control': noCache ? 'no-cache' : 'public, max-age=300' });
+  }
+
+  // ---------- server ----------
+  const server = http.createServer(async (req, res) => {
+    try {
+      securityHeaders(res, null);
+      // Only the configured public host is accepted: stops host-header tricks (reset poisoning, cache poisoning).
+      const host = String(req.headers.host || '').toLowerCase();
+      if (host !== config.publicHost) return send(res, 421, 'Misdirected request', { 'Content-Type': 'text/plain' });
+      if (req.url.length > 2048) return send(res, 414, 'URI too long', { 'Content-Type': 'text/plain' });
+      const url = new URL(req.url, config.publicBaseUrl);
+      if (url.pathname.startsWith('/api/')) return await api(req, res, url);
+      if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, 'Method not allowed', { 'Content-Type': 'text/plain', Allow: 'GET, HEAD' });
+      if (url.pathname === '/offline') { return send(res, 200, 'You appear to be offline.', { 'Content-Type': 'text/plain' }); }
+      return serveStatic(req, res, url);
+    } catch (e) {
+      log(null, 'server-error', e && e.message);
+      if (!res.headersSent) { try { sendJson(res, 500, { ok: false, error: 'server-error' }); } catch (_) { /* socket gone */ } }
+    }
+  });
+  server.requestTimeout = 30000; server.headersTimeout = 15000; server.keepAliveTimeout = 5000; server.maxHeadersCount = 60;
+
+  function close() { limiter.close(); return new Promise((r) => server.close(() => { try { db.close(); } catch (e) { /* ignore */ } r(); })); }
+  return { server, config, db, mailer, close };
+}
+
+module.exports = { createApp };

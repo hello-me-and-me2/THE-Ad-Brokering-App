@@ -884,9 +884,31 @@
         document.getElementById('sig-email').focus();
         return;
       }
+      if (window.__TBA_SERVER) {
+        // The server makes the code and emails it to your account's address only.
+        tbaApi('/api/esign/send', {}).then(function (r) {
+          if (r.status === 200) { sentCode = 'server'; sendCodeBtn.textContent = 'Resend Code'; tbaShowToast('We emailed a code to your account email', 'success'); codeInput.focus(); }
+          else tbaShowToast(r.status === 403 ? 'Confirm your email address first (check your inbox).' : r.status === 429 ? 'Too many codes requested — try again later.' : 'Couldn\'t send a code — try again.', 'error');
+        });
+        return;
+      }
       sentCode = tbaRequestSignatureVerificationCode(emailVal);
       sendCodeBtn.textContent = 'Resend Code';
       codeInput.focus();
+    });
+
+    var serverVerified = false;
+    signBtn.addEventListener('click', function (ev) {
+      // Server mode: the server checks the emailed code before the existing signing flow runs.
+      if (!window.__TBA_SERVER || serverVerified) { serverVerified = false; return; }
+      ev.stopImmediatePropagation();
+      var errEl = document.getElementById('sig-error');
+      if (!sentCode) { errEl.textContent = 'Click "Send Code" and enter the verification code before signing.'; errEl.hidden = false; return; }
+      tbaApi('/api/esign/verify', { code: codeInput.value.trim() }).then(function (r) {
+        if (r.status !== 200) { errEl.textContent = 'That verification code is wrong or has expired. Request a new code and try again.'; errEl.hidden = false; return; }
+        serverVerified = true; sentCode = codeInput.value.trim();
+        signBtn.click();
+      });
     });
 
     signBtn.addEventListener('click', function () {
@@ -925,7 +947,7 @@
           documentHash: hash,
           userAgent: navigator.userAgent,
           consentTimestamp: tbaGetESignConsentAcceptedAt(),
-          verification: { method: 'email_code_demo', verifiedAt: new Date().toISOString() },
+          verification: { method: (window.__TBA_SERVER ? 'email_code' : 'email_code_demo'), verifiedAt: new Date().toISOString() },
           ipAddress: null
         };
         tbaUpdateContract(contract.id, { signatures: Object.assign({}, contract.signatures, { me: signature }) });

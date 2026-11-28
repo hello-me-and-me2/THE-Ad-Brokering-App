@@ -187,6 +187,8 @@ function tbaAccountKey(base, forUsername) {
 // over rather than lost. Thread/progress keys are scanned separately
 // since there's one per conversation rather than one fixed name.
 function tbaMigrateLegacyAccountData() {
+  // The server owns the data in server mode; nothing legacy to move.
+  if (window.__TBA_SERVER) return;
   var myUsername = localStorage.getItem('tba_username');
   if (!myUsername) return;
   if (localStorage.getItem('tba_account_migrated_' + myUsername.toLowerCase())) return;
@@ -2413,6 +2415,12 @@ function tbaGetUnreadAnnouncements() {
 // can't be undone.
 function tbaEnsureBulkStyles() {
   if (document.getElementById('tba-bulk-styles')) return;
+  // Keep clicks on a bulk checkbox from also activating the row behind it
+  // (done here, not as an inline onclick, so a strict CSP can stay on).
+  document.addEventListener('click', function (e) {
+    var pick = e.target && e.target.closest && e.target.closest('.tba-bulk-pick');
+    if (pick) pick.addEventListener('click', function (ev) { ev.stopPropagation(); }, { once: true });
+  }, true);
   var style = document.createElement('style');
   style.id = 'tba-bulk-styles';
   style.textContent =
@@ -2432,7 +2440,7 @@ function tbaEnsureBulkStyles() {
 
 function tbaBulkCheckboxHtml(id, label) {
   tbaEnsureBulkStyles();
-  return '<label class="tba-bulk-pick" onclick="event.stopPropagation()"><input type="checkbox" class="tba-bulk-check" data-id="' +
+  return '<label class="tba-bulk-pick"><input type="checkbox" class="tba-bulk-check" data-id="' +
     String(id).replace(/"/g, '&quot;') + '">' + (label || 'Select') + '</label>';
 }
 

@@ -125,6 +125,7 @@
       '<p class="settings-help">Signed in as <strong>@' + escapeHtml(me) + '</strong> (' + (tbaIsMyRole('business') ? 'Business' : 'Influencer') + ').</p>' +
       '<form id="email-form" class="settings-form" novalidate>' +
       '<label>Email<input type="email" id="email-input" value="' + escapeHtml(tbaGetMyEmail()) + '" autocomplete="email"></label>' +
+      (window.__TBA_SERVER ? '<label>Current password<input type="password" id="email-pw" autocomplete="current-password"></label>' : '') +
       '<p class="settings-msg" id="email-msg" hidden></p>' +
       '<button type="submit" class="settings-btn">Save email</button>' +
       '</form>' +
@@ -144,6 +145,13 @@
 
     document.getElementById('email-form').addEventListener('submit', function (e) {
       e.preventDefault();
+      if (window.__TBA_SERVER) {
+        tbaApi('/api/account/email', { email: document.getElementById('email-input').value, password: document.getElementById('email-pw').value }).then(function (r) {
+          if (r.status === 200) { document.getElementById('email-pw').value = ''; showMsg('email-msg', 'Email updated. Check your inbox to confirm it.', true); tbaShowToast('Email updated — confirm it from your inbox', 'success'); }
+          else showMsg('email-msg', r.json && r.json.error === 'wrong-password' ? 'That isn\'t your current password.' : 'Enter a valid email address that isn\'t already in use.', false);
+        });
+        return;
+      }
       var r = tbaChangeMyEmail(document.getElementById('email-input').value);
       if (r.ok) { showMsg('email-msg', 'Email updated.', true); tbaShowToast('Email updated', 'success'); }
       else showMsg('email-msg', 'Enter a valid email address.', false);
@@ -151,6 +159,17 @@
 
     document.getElementById('password-form').addEventListener('submit', function (e) {
       e.preventDefault();
+      if (window.__TBA_SERVER) {
+        tbaApi('/api/account/password', { current: document.getElementById('current-pw').value, next: document.getElementById('new-pw').value }).then(function (r) {
+          if (r.status === 200) {
+            document.getElementById('current-pw').value = '';
+            document.getElementById('new-pw').value = '';
+            showMsg('pw-msg', 'Password changed. Other devices were signed out.', true);
+            tbaShowToast('Password changed', 'success');
+          } else showMsg('pw-msg', r.json && r.json.error === 'wrong-password' ? 'That isn\'t your current password.' : 'Choose a stronger password (8+ characters, nothing common or guessable).', false);
+        });
+        return;
+      }
       tbaChangeMyPassword(document.getElementById('current-pw').value, document.getElementById('new-pw').value).then(function (r) {
         if (r.ok) {
           document.getElementById('current-pw').value = '';
@@ -202,12 +221,20 @@
       '<h2>Delete account</h2>' +
       '<p class="settings-help">This permanently removes your profile, messages, contracts, videos, posts, briefs, and reviews. It can\'t be undone. Type your username (<strong>' + escapeHtml(me) + '</strong>) to confirm.</p>' +
       '<div class="settings-form"><input type="text" id="delete-confirm" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Your username">' +
+      (window.__TBA_SERVER ? '<input type="password" id="delete-pw" autocomplete="current-password" placeholder="Your password">' : '') +
       '<button type="button" class="settings-btn danger-btn" id="delete-btn" disabled>Delete my account</button></div>';
     var input = document.getElementById('delete-confirm');
     var btn = document.getElementById('delete-btn');
     input.addEventListener('input', function () { btn.disabled = input.value.trim().toLowerCase() !== me.toLowerCase(); });
     btn.addEventListener('click', function () {
       if (input.value.trim().toLowerCase() !== me.toLowerCase()) return;
+      if (window.__TBA_SERVER) {
+        tbaApi('/api/account/delete', { password: document.getElementById('delete-pw').value }).then(function (r) {
+          if (r.status === 200) { location.href = 'index.html'; }
+          else tbaShowToast('That password isn\'t right — your account was not deleted.', 'error');
+        });
+        return;
+      }
       tbaDeleteMyAccount();
       location.href = 'index.html';
     });

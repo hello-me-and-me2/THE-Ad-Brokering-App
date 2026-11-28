@@ -110,6 +110,34 @@ function tbaMountSignup(containerId, role) {
     var submitBtn = document.getElementById('signup-submit');
     submitBtn.disabled = true;
 
+    if (window.__TBA_SERVER) {
+      // The server creates the account, hashes the password, and signs you in.
+      tbaApi('/api/signup', { email: email, username: username, password: password, role: role, termsAccepted: true, invite: inviteParam || undefined }).then(function (r) {
+        if (r.status === 200) {
+          tbaServerSetCsrf(r.json.csrf);
+          localStorage.setItem('tba_authed', '1');
+          localStorage.setItem('tba_username', r.json.username);
+          localStorage.setItem('tba_role', r.json.role);
+          if (inviteParam) tbaRecordReferral(inviteParam, r.json.username);
+          tbaFlush();
+          document.activeElement.blur();
+          window.scrollTo(0, 0);
+          tbaNavigateTo('home.html');
+          return;
+        }
+        submitBtn.disabled = false;
+        var err = r.json && r.json.error;
+        if (err === 'username-taken') showError('username-error', 'That username is already taken — try another.', 'username-input');
+        else if (err === 'weak-password') showError('signup-password-error', 'Choose a stronger password — at least 8 characters, and nothing common or guessable.', 'signup-password');
+        else if (r.status === 429) showError('signup-password-error', 'Too many attempts — please wait a bit and try again.', 'signup-password');
+        else showError('signup-email-error', 'We couldn\'t create that account. Check your details, or log in if you already have one.', 'signup-email');
+      }).catch(function () {
+        submitBtn.disabled = false;
+        showError('signup-password-error', 'Something went wrong creating your account — try again.', 'signup-password');
+      });
+      return;
+    }
+
     tbaSha256Hex(password).then(function (passwordHash) {
       localStorage.setItem('tba_authed', '1');
       localStorage.setItem('tba_username', username);

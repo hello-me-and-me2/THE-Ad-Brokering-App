@@ -2,7 +2,7 @@
 // installs, and every same-origin request goes network-first (so a
 // deploy is picked up right away) with the cache as the fallback when
 // there's no connection. Bump CACHE to drop everything cached before.
-var CACHE = 'tba-v4';
+var CACHE = 'tba-v5';
 var CORE = [
   "404.html",
   "about.html",
@@ -54,7 +54,14 @@ var CORE = [
 ];
 
 self.addEventListener('install', function (event) {
-  event.waitUntil(caches.open(CACHE).then(function (cache) { return cache.addAll(CORE); }).then(function () { return self.skipWaiting(); }));
+  event.waitUntil(caches.open(CACHE).then(function (cache) {
+    // Anything the server marks no-store (signed-in pages, the API) is never kept.
+    return Promise.all(CORE.map(function (u) {
+      return fetch(u, { credentials: 'same-origin' }).then(function (res) {
+        if (res && res.ok && !/no-store/i.test(res.headers.get('Cache-Control') || '')) return cache.put(u, res);
+      }).catch(function () {});
+    }));
+  }).then(function () { return self.skipWaiting(); }));
 });
 
 self.addEventListener('activate', function (event) {
@@ -68,11 +75,11 @@ self.addEventListener('activate', function (event) {
 self.addEventListener('fetch', function (event) {
   var req = event.request;
   var url = new URL(req.url);
-  if (req.method !== 'GET' || url.origin !== self.location.origin) return;
+  if (req.method !== 'GET' || url.origin !== self.location.origin || url.pathname.indexOf('/api/') === 0) return;
 
   event.respondWith(
     fetch(req).then(function (res) {
-      if (res && res.ok) {
+      if (res && res.ok && !/no-store/i.test(res.headers.get('Cache-Control') || '')) {
         var copy = res.clone();
         caches.open(CACHE).then(function (cache) { cache.put(req, copy); });
       }

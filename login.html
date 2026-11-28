@@ -201,6 +201,14 @@
       return;
     }
     errorEl.hidden = true;
+    if (window.__TBA_SERVER) {
+      // The server emails the link (if an account matches) and answers the same way either way.
+      tbaApi('/api/forgot', { identifier: identifier }).then(function () {
+        document.getElementById('forgot-result').hidden = false;
+        document.getElementById('forgot-demo').hidden = true;
+      });
+      return;
+    }
     var token = tbaCreateResetToken(identifier);
     document.getElementById('forgot-result').hidden = false;
     document.getElementById('forgot-demo').hidden = !token;
@@ -208,8 +216,15 @@
   });
 
   var resetToken = new URLSearchParams(window.location.search).get('reset');
+  var verifyToken = new URLSearchParams(window.location.search).get('verify');
+  if (verifyToken && window.__TBA_SERVER) {
+    tbaApi('/api/verify-email', { token: verifyToken }).then(function (r) {
+      history.replaceState(null, '', 'login.html');
+      tbaShowToast(r.status === 200 ? 'Email confirmed — thanks!' : 'That confirmation link has expired or was already used.', r.status === 200 ? 'success' : 'error');
+    });
+  }
   if (resetToken) {
-    var resetUser = tbaGetResetTokenUser(resetToken);
+    var resetUser = window.__TBA_SERVER ? 'your account' : tbaGetResetTokenUser(resetToken);
     showTab('resetpw');
     document.getElementById('resetpw-sub').textContent = resetUser
       ? 'For @' + resetUser + '.'
@@ -220,6 +235,19 @@
   document.getElementById('resetpw-form').addEventListener('submit', function (e) {
     e.preventDefault();
     var errorEl = document.getElementById('resetpw-error');
+    if (window.__TBA_SERVER) {
+      tbaApi('/api/reset', { token: resetToken, password: document.getElementById('resetpw-input').value }).then(function (r) {
+        if (r.status !== 200) {
+          errorEl.textContent = r.json && r.json.error === 'weak-password' ? 'Choose a stronger password (8+ characters, nothing common or guessable).' : 'This reset link has expired or was already used.';
+          errorEl.hidden = false;
+          return;
+        }
+        history.replaceState(null, '', 'login.html');
+        showTab('login');
+        tbaShowToast('Password updated — log in with your new one', 'success');
+      });
+      return;
+    }
     tbaCompleteReset(resetToken, document.getElementById('resetpw-input').value).then(function (r) {
       if (!r.ok) {
         errorEl.textContent = r.error === 'too-short' ? 'Choose a password that\'s at least 8 characters.' : 'This reset link has expired.';
@@ -246,6 +274,24 @@
     var loginError = document.getElementById('login-error');
     var username = usernameInput.value.trim();
     var password = passwordInput.value;
+
+    if (window.__TBA_SERVER) {
+      var btn = document.querySelector('#login-form button[type="submit"]');
+      btn.disabled = true;
+      tbaApi('/api/login', { identifier: username, password: password }).then(function (r) {
+        btn.disabled = false;
+        if (r.status === 200) {
+          document.activeElement.blur();
+          window.scrollTo(0, 0);
+          tbaNavigateTo('home.html');
+          return;
+        }
+        loginError.textContent = r.status === 429 ? 'Too many attempts — wait a few minutes and try again.' : 'Incorrect username/email or password.';
+        loginError.hidden = false;
+        passwordInput.focus();
+      }).catch(function () { btn.disabled = false; loginError.textContent = 'Something went wrong — try again.'; loginError.hidden = false; });
+      return;
+    }
 
     var matchedUsername = null;
     var matchedRole = null;

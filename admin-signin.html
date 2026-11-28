@@ -48,25 +48,29 @@
 <script>
   tbaWireThemeToggle('theme-toggle-btn', 'dark');
 
-  // Demo-only check — see project notes: this runs entirely in the
-  // browser, so it is not real authentication.
-  var ADMIN_EMAIL = "andre.jacob.anderson@gmail.com";
-  var ADMIN_PASSWORD = "messi#1030";
-
+  // Admin sign-in is checked by the server (the credential is never in this page).
+  // On a plain static host there is no server, so there is no admin sign-in.
   document.getElementById('admin-form').addEventListener('submit', function (e) {
     e.preventDefault();
-    var email = document.getElementById('admin-email').value.trim().toLowerCase();
+    var email = document.getElementById('admin-email').value.trim();
     var password = document.getElementById('admin-password').value;
     var errorEl = document.getElementById('admin-error');
-
-    if (email === ADMIN_EMAIL && password === ADMIN_PASSWORD) {
-      localStorage.setItem('tba_admin_authed', '1');
-      document.activeElement.blur();
-      window.scrollTo(0, 0);
-      tbaNavigateTo('admin.html');
-    } else {
+    errorEl.hidden = true;
+    if (!window.__TBA_SERVER) {
+      errorEl.textContent = 'Admin sign-in needs the live server.';
       errorEl.hidden = false;
+      return;
     }
+    tbaApi('/api/admin/login', { email: email, password: password }).then(function (r) {
+      if (r.status === 200) {
+        document.activeElement.blur();
+        window.scrollTo(0, 0);
+        tbaNavigateTo('admin.html');
+      } else {
+        errorEl.textContent = r.status === 429 ? 'Too many attempts — try again later.' : 'Those credentials don\'t match.';
+        errorEl.hidden = false;
+      }
+    });
   });
 </script>
 

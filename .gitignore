@@ -1,0 +1,11 @@
+# Never commit the database, secrets, or local dependencies.
+data/
+.env
+.env.*
+!.env.example
+node_modules/
+*.log
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.map

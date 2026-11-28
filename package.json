@@ -1,0 +1,11 @@
+{
+  "name": "the-introductory",
+  "version": "1.0.0",
+  "private": true,
+  "description": "THE INTROductory — static frontend plus a dependency-free Node backend (accounts, sessions, shared data, admin).",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "start": "node server/start.js",
+    "test": "node --test --test-concurrency=1 server/test/security.test.js"
+  }
+}
