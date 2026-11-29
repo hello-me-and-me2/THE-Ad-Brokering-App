@@ -618,7 +618,7 @@ footer { padding: 28px 24px; text-align: center; color: var(--text-soft); font-s
 .contract-status.status-draft { color: var(--text-soft); border-color: var(--line); }
 .contract-status.status-sent { color: var(--accent); border-color: rgba(62,166,255,0.4); }
 .contract-status.status-revised { color: var(--warn); border-color: rgba(224,169,65,0.4); }
-.contract-status.status-signed { color: var(--money); border-color: rgba(52,201,138,0.4); }
+.contract-status.status-agreed { color: var(--money); border-color: rgba(52,201,138,0.4); }
 
 .contracts-back { display: inline-block; margin-bottom: 18px; color: var(--text-soft); text-decoration: none; font-size: 13px; font-weight: 600; cursor: pointer; }
 .contracts-back:hover { color: var(--accent); }

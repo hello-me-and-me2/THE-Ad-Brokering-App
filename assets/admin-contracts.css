@@ -35,7 +35,7 @@
 .contract-status.status-draft { color: var(--text-soft); border-color: var(--line); }
 .contract-status.status-sent { color: var(--accent); border-color: rgba(139,125,251,0.4); }
 .contract-status.status-revised { color: var(--warn); border-color: rgba(224,169,65,0.4); }
-.contract-status.status-signed { color: var(--money); border-color: rgba(52,201,138,0.4); }
+.contract-status.status-agreed { color: var(--money); border-color: rgba(52,201,138,0.4); }
 
 .multi-badge {
   font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.4px;

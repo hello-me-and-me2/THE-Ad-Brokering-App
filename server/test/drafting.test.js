@@ -20,8 +20,8 @@ test('a contract can never be stored as signed or carry a signature', async () =
   const forged = { id: 'c1', owner: 'drafty2', status: 'signed', participants: ['x'], signatures: { me: { username: 'drafty2', signedAt: 'now' }, x: { username: 'x' } }, versions: [{ text: 'hi' }] };
   const r = await c.post('/api/kv', { ops: [{ k: 'tba_contracts', v: JSON.stringify([forged]) }] });
   const stored = JSON.parse(r.json.values.tba_contracts)[0];
-  assert.equal(stored.status, 'sent');
+  assert.equal(stored.status, 'agreed');
   assert.deepEqual(Object.values(stored.signatures), [null, null]);
   const boot = JSON.parse((await c.get('/api/boot')).json.data.tba_contracts)[0];
-  assert.equal(boot.status, 'sent');
+  assert.equal(boot.status, 'agreed');
 });

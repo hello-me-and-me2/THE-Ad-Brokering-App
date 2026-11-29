@@ -509,7 +509,7 @@
   var contractState = { view: 'list', selectedThreads: [], editingContractId: null };
 
   function contractStatusLabel(status) {
-    return { draft: 'Draft', sent: 'Sent', revised: 'Revised', signed: 'Shared' }[status] || status;
+    return { draft: 'Draft', sent: 'Sent', revised: 'Revised', agreed: 'Agreed' }[status] || status;
   }
 
   function contractParticipantNames(contract) {
@@ -537,9 +537,9 @@
         var latest = c.versions[c.versions.length - 1];
         return (
           '<div class="contract-card" data-id="' + c.id + '">' +
-          (c.status === 'signed' ? '<div class="contract-card-select">' + tbaBulkCheckboxHtml(c.id, 'Select') + '</div>' : '') +
+          (c.status === 'agreed' ? '<div class="contract-card-select">' + tbaBulkCheckboxHtml(c.id, 'Select') + '</div>' : '') +
           '<span class="contract-status status-' + c.status + '">' + contractStatusLabel(c.status) + '</span>' +
-          (c.status === 'signed' ? '<span class="payment-chip ' + tbaGetContractPayment(c).status + '">' + (tbaGetContractPayment(c).status === 'paid' ? 'Paid' : 'Awaiting payment') + '</span>' : '') +
+          (c.status === 'agreed' ? '<span class="payment-chip ' + tbaGetContractPayment(c).status + '">' + (tbaGetContractPayment(c).status === 'paid' ? 'Paid' : 'Awaiting payment') + '</span>' : '') +
           (c.participants.length > 1 ? '<span class="multi-badge">Multi-Party</span>' : '') +
           '<h3>' + escapeHtml(c.name) + '</h3>' +
           '<p class="contract-card-counterpart">With ' + escapeHtml(contractParticipantNames(c)) + '</p>' +
@@ -814,7 +814,7 @@
       return sigBlock(u ? u.name : p, contract.signatures[p], false);
     }).join('');
 
-    var certificateHtml = contract.status === 'signed' ? renderCertificateOfCompletion(contract) : '';
+    var certificateHtml = contract.status === 'agreed' ? renderCertificateOfCompletion(contract) : '';
 
     return (
       '<div class="signature-section">' +
@@ -1055,7 +1055,7 @@
   function simulateContractReaction(id, username) {
     setTimeout(function () {
       var contract = tbaGetContract(id);
-      if (!contract || contract.status === 'signed') return;
+      if (!contract || contract.status === 'agreed') return;
       var latest = contract.versions[contract.versions.length - 1];
 
       if (Math.random() < 0.45) {
@@ -1096,7 +1096,7 @@
     var actionsHtml = '';
     if (contract.status === 'draft') {
       actionsHtml += '<button type="button" class="btn-contract-action" id="send-contract-btn">Send to ' + escapeHtml(names) + '</button>';
-    } else if (contract.status !== 'signed') {
+    } else if (contract.status !== 'agreed') {
       if (!isMulti) {
         if (contract.currentHolder === 'me') {
           actionsHtml += '<button type="button" class="btn-contract-action" id="revise-contract-btn">Revise</button>';
@@ -1107,6 +1107,9 @@
       } else {
         actionsHtml += '<p class="contract-waiting">Sent to ' + contract.participants.length + ' parties — draft shared.</p>';
       }
+    }
+    if (contract.status !== 'draft' && contract.status !== 'agreed') {
+      actionsHtml += '<button type="button" class="btn-contract-action" id="agree-contract-btn" title="A record that you both settled these terms. It is not a signature and not legally binding.">Mark as Agreed</button>';
     }
     actionsHtml += '<button type="button" class="btn-contract-action btn-download" id="download-contract-btn">Download</button>';
     actionsHtml += '<button type="button" class="btn-contract-action btn-download" id="print-contract-btn">Print / Save as PDF</button>';
@@ -1160,6 +1163,21 @@
     var sendBtn = document.getElementById('send-contract-btn');
     if (sendBtn) sendBtn.addEventListener('click', function () { sendContract(contract.id); });
 
+    var agreeBtn = document.getElementById('agree-contract-btn');
+    if (agreeBtn) {
+      agreeBtn.addEventListener('click', function () {
+        tbaUpdateContract(contract.id, { status: 'agreed', agreedAt: new Date().toISOString() });
+        contract.participants.forEach(function (p) {
+          tbaAppendMyThreadMessage(p, { from: 'me', text: '🤝 You marked "' + contract.name + '" as agreed. (A record of your terms — not a signature, not legally binding.)' });
+        });
+        renderThreadList();
+        renderChat();
+        renderContractViewer(contract.id);
+        tbaShowToast('Marked as agreed', 'success');
+        if (tbaIsChampion()) tbaFireConfetti();
+      });
+    }
+
     var reviseBtn = document.getElementById('revise-contract-btn');
     if (reviseBtn) {
       reviseBtn.addEventListener('click', function () {
@@ -1175,7 +1193,7 @@
   // A record of whether this deal has been paid — there's no real
   // payment here, just the owner's own status and an optional note.
   function renderPaymentSection(contract) {
-    if (contract.status !== 'signed') return '';
+    if (contract.status !== 'agreed') return '';
     var payment = tbaGetContractPayment(contract);
     var paid = payment.status === 'paid';
     return '<div class="payment-section">' +
@@ -1214,7 +1232,7 @@
   // created from its owner's own browser session), so this is always
   // "me" reviewing the counterpart, never the other way around.
   function renderReviewSection(contract) {
-    if (contract.status !== 'signed') return '';
+    if (contract.status !== 'agreed') return '';
 
     return '<div class="review-section">' + contract.participants.map(function (username) {
       var existing = tbaGetMyReviewForContract(contract.id, username);

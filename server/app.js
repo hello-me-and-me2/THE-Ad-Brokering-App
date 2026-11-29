@@ -169,7 +169,7 @@ function createApp(overrides = {}) {
   function draftOnly(c) {
     if (!c || typeof c !== 'object') return c;
     const o = Object.assign({}, c);
-    if (o.status === 'signed') o.status = 'sent';
+    if (o.status === 'signed') o.status = 'agreed';
     if (o.signatures && typeof o.signatures === 'object') { const s = {}; Object.keys(o.signatures).forEach((k) => { s[k] = null; }); o.signatures = s; }
     return o;
   }

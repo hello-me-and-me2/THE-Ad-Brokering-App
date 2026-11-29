@@ -340,7 +340,7 @@
     }).join('');
 
     var f = tbaGetMyContractFunnel();
-    var funnelCols = [['Draft', f.draft, 'new'], ['Shared', f.sent, 'negotiating']];
+    var funnelCols = [['Draft', f.draft, 'new'], ['Shared', f.sent, 'negotiating'], ['Agreed', f.agreed, 'accepted'], ['Paid', f.paid, 'closed']];
     var funnelMax = Math.max.apply(null, funnelCols.map(function (c) { return c[1]; }).concat([1]));
     document.getElementById('contract-funnel').innerHTML = funnelCols.map(function (c) {
       var hp = Math.max(6, Math.round((c[1] / funnelMax) * 100));
@@ -350,7 +350,7 @@
     }).join('');
     document.getElementById('funnel-note').textContent = f.total === 0
       ? 'No contracts yet.'
-      : f.signed + ' signed' + (f.awaitingPayment ? ' \u00B7 ' + f.awaitingPayment + ' awaiting payment' : ' \u00B7 all paid');
+      : f.agreed + ' agreed' + (f.awaitingPayment ? ' \u00B7 ' + f.awaitingPayment + ' awaiting payment' : ' \u00B7 all paid');
   }
 
   tbaMaybeShowOnboardingTour();

@@ -622,8 +622,8 @@ var TBA_DEAL_THREADS = {
     counterpart: "Jordan Blake", status: "closed",
     messages: [
       { from: "me", text: "Everything looks great on our end — ready to sign when you are." },
-      { from: "them", text: "Signed! Excited to get started on this one." },
-      { from: "offer", text: "Deal signed — 1 YouTube Review, $1,200." }
+      { from: "them", text: "Agreed! Excited to get started on this one." },
+      { from: "offer", text: "Deal agreed — 1 YouTube Review, $1,200." }
     ],
     deal: { brand: "Riverside Outdoor Gear", deliverables: "1 YouTube Review", rate: "$1,200", timeline: "4 weeks", progress: 100 }
   }],
@@ -631,8 +631,8 @@ var TBA_DEAL_THREADS = {
     counterpart: "Riverside Outdoor Gear", status: "closed",
     messages: [
       { from: "them", text: "Everything looks great on our end — ready to sign when you are." },
-      { from: "me", text: "Signed! Excited to get started on this one." },
-      { from: "offer", text: "Deal signed — 1 YouTube Review, $1,200." }
+      { from: "me", text: "Agreed! Excited to get started on this one." },
+      { from: "offer", text: "Deal agreed — 1 YouTube Review, $1,200." }
     ],
     deal: { brand: "Riverside Outdoor Gear", deliverables: "1 YouTube Review", rate: "$1,200", timeline: "4 weeks", progress: 100 }
   }],
@@ -759,13 +759,13 @@ var TBA_MY_THREADS_SEED = [
   {
     username: "jordanblake",
     displayName: "Jordan Blake (Creator)",
-    subtitle: "YouTube gear review — signed",
+    subtitle: "YouTube gear review — agreed",
     status: "closed",
     statusLabel: "Closed",
     deal: { brand: "Riverside Outdoor Gear", amount: 1200, videos: 1, deliverables: "1 YouTube Review", offerBy: "me", timeline: "4 weeks", progress: 100 },
     messages: [
       { from: "them", text: "Everything looks great on our end — ready to sign when you are." },
-      { from: "me", text: "Signed! Excited to get started on this one." },
+      { from: "me", text: "Agreed! Excited to get started on this one." },
       { from: "me", type: "offer", amount: 1200, videos: 1, deliverables: "1 YouTube Review", timeline: "4 weeks" }
     ]
   },
@@ -903,7 +903,12 @@ var TBA_SIGNING_ENABLED = !!(window.__TBA_FEATURES && window.__TBA_FEATURES.sign
 var TBA_DRAFT_NOTICE = 'DRAFT ONLY\nThis document is a draft to help the parties write down their terms. It is not signed, cannot be signed in this app, and is not a legally binding agreement. Have it reviewed by a qualified lawyer and sign it outside this app.';
 function tbaDraftifyContract(c) {
   var out = Object.assign({}, c);
-  out.status = c.status === 'signed' ? 'sent' : c.status;
+  // A contract that used to be "signed" is now simply "agreed": both sides
+  // settled the terms. No signature, nothing binding.
+  var latestSig = [c.signatures && c.signatures.me].concat(Object.keys(c.signatures || {}).map(function (k) { return c.signatures[k]; }))
+    .filter(function (x) { return x && x.signedAt; }).map(function (x) { return x.signedAt; }).sort().slice(-1)[0];
+  out.status = c.status === 'signed' ? 'agreed' : c.status;
+  if (out.status === 'agreed' && !out.agreedAt) out.agreedAt = latestSig || c.createdAt || new Date().toISOString();
   var sigs = {};
   Object.keys(c.signatures || {}).forEach(function (k) { sigs[k] = null; });
   out.signatures = sigs;
@@ -1113,10 +1118,10 @@ function tbaParseTimelineDays(timelineStr) {
 }
 
 function tbaGetContractDueDate(contract) {
-  if (!contract || contract.status !== 'signed' || !contract.signatures.me) return null;
+  if (!contract || contract.status !== 'agreed' || !contract.agreedAt) return null;
   var thread = tbaGetMyThread(contract.participants[0]);
   var days = tbaParseTimelineDays(thread ? thread.deal.timeline : null);
-  var due = new Date(contract.signatures.me.signedAt);
+  var due = new Date(contract.agreedAt);
   due.setDate(due.getDate() + days);
   return due.toISOString();
 }
@@ -1124,7 +1129,7 @@ function tbaGetContractDueDate(contract) {
 function tbaGetUpcomingDeadlines() {
   var myUsername = localStorage.getItem('tba_username');
   return tbaGetContracts()
-    .filter(function (c) { return c.status === 'signed' && c.owner === myUsername; })
+    .filter(function (c) { return c.status === 'agreed' && c.owner === myUsername; })
     .map(function (c) {
       var due = tbaGetContractDueDate(c);
       if (!due) return null;
@@ -1224,7 +1229,7 @@ function tbaGetDealsClosedCount(onlyMine) {
 
   var myUsername = localStorage.getItem('tba_username');
   tbaGetContracts()
-    .filter(function (c) { return c.status === 'signed' && (!onlyMine || c.owner === myUsername); })
+    .filter(function (c) { return c.status === 'agreed' && (!onlyMine || c.owner === myUsername); })
     .forEach(function (c) {
       c.participants.forEach(function (p) {
         if (closedUsernames.indexOf(p.toLowerCase()) === -1) closedUsernames.push(p.toLowerCase());
@@ -1282,7 +1287,7 @@ function tbaGetDealsClosedCountFor(username) {
   if (!username) return 0;
   var lower = username.toLowerCase();
   return tbaGetContracts().filter(function (c) {
-    if (c.status !== 'signed') return false;
+    if (c.status !== 'agreed') return false;
     if (c.owner && c.owner.toLowerCase() === lower) return true;
     return c.participants.some(function (p) { return p.toLowerCase() === lower; });
   }).length;
@@ -1346,7 +1351,7 @@ function tbaGetRatingSummary(username) {
 function tbaSubmitReview(contractId, toUsername, rating, text) {
   var myUsername = localStorage.getItem('tba_username');
   var contract = tbaGetContract(contractId);
-  if (!contract || contract.status !== 'signed') return null;
+  if (!contract || contract.status !== 'agreed') return null;
   if (!myUsername || contract.owner !== myUsername) return null;
   if (contract.participants.indexOf(toUsername) === -1) return null;
   if (tbaGetMyReviewForContract(contractId, toUsername)) return null;
@@ -2243,7 +2248,7 @@ function tbaGetSavedSearchNewMatches(s) {
 function tbaSetContractPayment(contractId, status, note) {
   var me = localStorage.getItem('tba_username');
   var contract = tbaGetContract(contractId);
-  if (!contract || contract.status !== 'signed' || contract.owner !== me) return false;
+  if (!contract || contract.status !== 'agreed' || contract.owner !== me) return false;
   if (status !== 'paid' && status !== 'unpaid') return false;
   tbaUpdateContract(contractId, {
     payment: { status: status, note: (note || '').trim().slice(0, 140), at: new Date().toISOString() }
@@ -2355,13 +2360,13 @@ function tbaGetMyContractFunnel() {
   var me = localStorage.getItem('tba_username');
   var mine = tbaGetContracts().filter(function (c) { return c.owner === me; });
   var count = function (st) { return mine.filter(function (c) { return c.status === st; }).length; };
-  var signed = mine.filter(function (c) { return c.status === 'signed'; });
+  var signed = mine.filter(function (c) { return c.status === 'agreed'; });
   var paid = signed.filter(function (c) { return tbaGetContractPayment(c).status === 'paid'; }).length;
   return {
     total: mine.length,
     draft: count('draft'),
     sent: count('sent') + count('revised'),
-    signed: signed.length,
+    agreed: signed.length,
     paid: paid,
     awaitingPayment: signed.length - paid
   };
@@ -3202,17 +3207,16 @@ function tbaGetActivityFor(username) {
   });
 
   tbaGetContracts().forEach(function (c) {
-    if (c.status !== 'signed') return;
+    if (c.status !== 'agreed') return;
     var involved = isYou
       ? c.owner === myUsername
       : c.participants.some(function (p) { return p.toLowerCase() === username.toLowerCase(); });
     if (!involved) return;
-    var sig = isYou ? c.signatures.me : c.signatures[username];
     var otherNames = isYou
       ? c.participants.map(function (p) { var u = tbaGetUserByUsername(p); return u ? u.name : p; }).join(', ')
       : '@' + myUsername;
     activities.push({
-      icon: '📄', text: 'Signed "' + c.name + '" with ' + otherNames, date: sig ? sig.signedAt : null,
+      icon: '📄', text: 'Agreed on "' + c.name + '" with ' + otherNames, date: c.agreedAt || null,
       link: 'messaging.html?contract=' + encodeURIComponent(c.id)
     });
   });
@@ -3922,17 +3926,14 @@ function tbaGetAdminNotifications() {
   });
 
   tbaGetContracts()
-    .filter(function (c) { return c.status === 'signed'; })
+    .filter(function (c) { return c.status === 'agreed'; })
     .forEach(function (c) {
-      var sigDates = [c.signatures.me].concat(c.participants.map(function (p) { return c.signatures[p]; }))
-        .filter(Boolean)
-        .map(function (s) { return s.signedAt; });
-      var signedAt = sigDates.length ? sigDates.sort().slice(-1)[0] : c.createdAt;
+      var signedAt = c.agreedAt || c.createdAt;
       notifications.push({
         id: 'adminsigned-' + c.id,
         icon: '📄',
-        title: 'Contract signed',
-        text: '"' + c.name + '" is now fully executed',
+        title: 'Contract agreed',
+        text: '"' + c.name + '" was marked as agreed',
         date: signedAt,
         link: 'admin-contracts.html?contract=' + encodeURIComponent(c.id)
       });

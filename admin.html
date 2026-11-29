@@ -160,7 +160,7 @@
     pendingDelta.classList.toggle('up', pendingVerifyCount === 0);
 
     var allContracts = tbaGetContracts();
-    var signedContracts = allContracts.filter(function (c) { return c.status === 'signed'; }).length;
+    var signedContracts = allContracts.filter(function (c) { return c.status === 'agreed'; }).length;
     document.getElementById('contracts-stat').textContent = allContracts.length;
     document.getElementById('contracts-delta').textContent = signedContracts + ' signed';
 
