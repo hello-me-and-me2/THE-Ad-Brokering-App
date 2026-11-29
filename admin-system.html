@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<script>if(!localStorage.getItem("tba_admin_authed")){location.replace("admin-signin.html");}if("scrollRestoration" in history){history.scrollRestoration="manual";}</script>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>System — Admin — THE INTROductory</title>
+<meta name="description" content="Site health, backups, user tools and the audit log.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<link rel="icon" type="image/png" href="assets/profile-picture.png">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#c1652c">
+<link rel="apple-touch-icon" href="assets/icon-180.png">
+<link rel="stylesheet" href="assets/admin.css">
+<link rel="stylesheet" href="assets/admin-system.css">
+<script src="assets/users-data.js"></script>
+</head>
+<body>
+
+<header class="admin-header">
+  <a class="brand" href="admin.html">
+    <img src="assets/admin-logo.png" alt="THE INTROductory — Admin" class="brand-mark-img">
+    <span class="badge">ADMIN</span>
+  </a>
+  <nav>
+    <a href="admin.html">Overview</a>
+    <a href="admin-users.html">Users</a>
+    <a href="admin-verifications.html">Verifications</a>
+    <a href="admin-contracts.html">Contracts</a>
+    <a href="admin-reports.html">Reports</a>
+    <a href="admin-announcements.html">Announcements</a>
+    <a href="admin-system.html" class="active">System</a>
+    <div class="notif-wrap" id="notif-wrap">
+      <button type="button" class="notif-bell-btn" id="notif-bell-btn" aria-label="Notifications"></button>
+    </div>
+    <button type="button" class="theme-toggle-btn" id="theme-toggle-btn"></button>
+    <a class="signout" href="index.html" id="signout-link">Sign Out</a>
+  </nav>
+</header>
+
+<main class="admin-main">
+  <a class="admin-back-link" href="admin.html">&larr; Back to Overview</a>
+  <div class="admin-page-head">
+    <h1>System</h1>
+    <p>Site health, backups, user tools and the audit log. Private message contents are never shown here.</p>
+  </div>
+
+  <div class="panel" id="no-server" hidden>
+    <h2>Needs the live server</h2>
+    <p>These tools talk to the backend, so they only work when the site is served by it.</p>
+  </div>
+
+  <div id="sys-root">
+    <div class="panel">
+      <h2>Health</h2>
+      <div class="sys-cards" id="health-cards"></div>
+      <p class="sys-warn" id="health-warn" hidden></p>
+    </div>
+
+    <div class="panel" style="margin-top: 20px;">
+      <h2>Backups</h2>
+      <p class="sys-note">A snapshot of the whole database, safe to take while the site is running. The newest few are kept on the server. Copy them somewhere off the server too: a backup on the same disk won't survive that disk failing.</p>
+      <div class="sys-row"><button type="button" class="admin-btn" id="backup-now">Back up now</button><span id="backup-msg" class="sys-note"></span></div>
+      <div class="sys-scroll"><table class="sys-table"><thead><tr><th>Snapshot</th><th>Taken</th><th>Size</th></tr></thead><tbody id="backup-rows"></tbody></table></div>
+      <h3 style="margin-top:18px;">Restore one person</h3>
+      <p class="sys-note">Puts one account's stored data (profile, settings, saved items) back from a snapshot, and recreates the account if it was deleted. Everyone else is untouched. Messages are not restored.</p>
+      <div class="sys-row">
+        <select id="restore-backup" aria-label="Snapshot"></select>
+        <input type="text" id="restore-user" placeholder="username" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Username to restore">
+        <button type="button" class="admin-btn" id="restore-btn">Restore</button>
+      </div>
+      <p class="sys-note" id="restore-msg"></p>
+    </div>
+
+    <div class="panel" style="margin-top: 20px;">
+      <h2>Look up a user</h2>
+      <div class="sys-row">
+        <input type="text" id="user-lookup" placeholder="username" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Username">
+        <button type="button" class="admin-btn" id="user-find">Find</button>
+      </div>
+      <p class="sys-note" id="user-msg"></p>
+      <div id="user-detail" hidden>
+        <div class="sys-detail" id="user-fields"></div>
+        <div class="sys-row" style="margin-top:14px;">
+          <button type="button" class="admin-btn" data-act="signout">Sign out everywhere</button>
+          <button type="button" class="admin-btn" data-act="verify-email">Mark email verified</button>
+          <button type="button" class="admin-btn" data-act="send-reset">Send password reset email</button>
+          <button type="button" class="admin-btn" id="user-export">Download their data</button>
+        </div>
+        <div class="sys-row">
+          <input type="text" id="delete-confirm" placeholder="type the username to confirm" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Type the username to confirm deletion">
+          <button type="button" class="btn-deny" id="user-delete">Delete account</button>
+        </div>
+        <p class="sys-note">Deleting removes the account, its stored data, conversations, and what it posted. It can only be undone by restoring from a backup.</p>
+      </div>
+    </div>
+
+    <div class="panel" style="margin-top: 20px;">
+      <h2>Audit log</h2>
+      <div class="sys-row">
+        <select id="audit-action" aria-label="Filter by action"><option value="">All actions</option></select>
+        <button type="button" class="admin-btn" id="audit-refresh">Refresh</button>
+      </div>
+      <div class="sys-scroll"><table class="sys-table"><thead><tr><th>When</th><th>Who</th><th>Action</th><th>Detail</th></tr></thead><tbody id="audit-rows"></tbody></table></div>
+      <div class="sys-row"><button type="button" class="admin-btn" id="audit-more" hidden>Load older</button></div>
+    </div>
+  </div>
+</main>
+
+<script>
+  tbaWireThemeToggle('theme-toggle-btn', 'dark');
+  tbaWireAdminNotificationBell('notif-wrap', 'notif-bell-btn');
+  document.getElementById('signout-link').addEventListener('click', function () {
+    localStorage.removeItem('tba_admin_authed');
+    localStorage.removeItem('tba_authed');
+  });
+
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function fmtBytes(n) { if (n < 1024) return n + ' B'; if (n < 1048576) return (n / 1024).toFixed(1) + ' KB'; return (n / 1048576).toFixed(1) + ' MB'; }
+  function fmtDate(s) { return s ? new Date(s).toLocaleString() : '—'; }
+  function ago(s) { if (!s) return 'never'; var h = (Date.now() - new Date(s).getTime()) / 3600000; return h < 1 ? Math.max(1, Math.round(h * 60)) + ' min ago' : h < 48 ? Math.round(h) + ' h ago' : Math.round(h / 24) + ' days ago'; }
+
+  if (!window.__TBA_SERVER) {
+    document.getElementById('no-server').hidden = false;
+    document.getElementById('sys-root').hidden = true;
+  } else {
+    (function () {
+      function msg(id, text, bad) { var el = document.getElementById(id); el.textContent = text; el.style.color = bad ? '#d6604f' : ''; }
+
+      function loadHealth() {
+        tbaApiGet('/api/admin/overview').then(function (r) {
+          if (r.status !== 200) return;
+          var o = r.json;
+          var cards = [
+            [o.accounts, 'Accounts' + (o.unverified ? ' (' + o.unverified + ' unconfirmed)' : '')], [o.signupsWeek, 'New this week'], [o.sessions, 'Signed-in sessions'],
+            [o.conversations, 'Active conversations'], [o.pendingRequests, 'Pending requests'], [o.messages, 'Messages'],
+            [fmtBytes(o.dbBytes), 'Database size'], [o.lastBackup ? ago(o.lastBackup.at) : 'never', 'Last backup', !o.lastBackup || !!o.backupWarning],
+            [o.failedLogins24h, 'Failed logins (24h)', o.failedLogins24h > 50], [o.adminFailures24h, 'Failed admin logins (24h)', o.adminFailures24h > 0], [o.failedEmails24h, 'Failed emails (24h)', o.failedEmails24h > 0]
+          ];
+          document.getElementById('health-cards').innerHTML = cards.map(function (c) { return '<div class="sys-card' + (c[2] ? ' warn' : '') + '"><div class="n">' + esc(c[0]) + '</div><div class="l">' + esc(c[1]) + '</div></div>'; }).join('');
+          var warns = [];
+          if (o.backupWarning) warns.push(o.backupWarning);
+          if (o.failedEmails24h) warns.push('Some emails failed to send in the last 24 hours. Check the mail provider settings.');
+          if (o.mailProvider === 'memory' || o.mailProvider === 'file' || o.mailProvider === 'none') warns.push('Email is not going to a real provider, so password resets and confirmations will not reach people.');
+          var w = document.getElementById('health-warn'); w.hidden = !warns.length; w.innerHTML = warns.map(esc).join('<br>');
+        });
+      }
+
+      function loadBackups() {
+        tbaApiGet('/api/admin/backups').then(function (r) {
+          if (r.status !== 200) return;
+          var list = r.json.backups;
+          document.getElementById('backup-rows').innerHTML = list.length ? list.map(function (b) { return '<tr><td class="mono">' + esc(b.name) + '</td><td>' + esc(fmtDate(b.at)) + '</td><td>' + esc(fmtBytes(b.bytes)) + '</td></tr>'; }).join('') : '<tr><td colspan="3">No backups yet.</td></tr>';
+          document.getElementById('restore-backup').innerHTML = list.map(function (b) { return '<option value="' + esc(b.name) + '">' + esc(b.name + ' — ' + fmtDate(b.at)) + '</option>'; }).join('');
+        });
+      }
+
+      document.getElementById('backup-now').addEventListener('click', function () {
+        var btn = this; btn.disabled = true; msg('backup-msg', 'Working…');
+        tbaApi('/api/admin/backup', {}).then(function (r) {
+          btn.disabled = false;
+          if (r.status === 200) { msg('backup-msg', 'Saved ' + r.json.name); tbaShowToast('Backup created', 'success'); loadBackups(); loadHealth(); loadAudit(true); }
+          else msg('backup-msg', 'Backup failed.', true);
+        });
+      });
+
+      document.getElementById('restore-btn').addEventListener('click', function () {
+        var name = document.getElementById('restore-backup').value, user = document.getElementById('restore-user').value.trim();
+        if (!name || !user) { msg('restore-msg', 'Pick a snapshot and type a username.', true); return; }
+        if (!confirm('Replace ' + user + '\'s stored data with the copy from ' + name + '?')) return;
+        tbaApi('/api/admin/restore-user', { backup: name, username: user }).then(function (r) {
+          if (r.status === 200) { msg('restore-msg', 'Restored ' + r.json.restoredValues + ' items' + (r.json.recreatedAccount ? ' and recreated the account' : '') + '.'); loadAudit(true); }
+          else msg('restore-msg', r.json && r.json.error === 'user-not-in-backup' ? 'That user is not in this snapshot.' : r.json && r.json.error === 'email-in-use' ? 'Their email is now used by another account.' : 'Could not restore.', true);
+        });
+      });
+
+      var currentUser = null;
+      function findUser(name) {
+        msg('user-msg', ''); document.getElementById('user-detail').hidden = true;
+        if (!/^[A-Za-z0-9_]{3,20}$/.test(name)) { msg('user-msg', 'Enter a valid username.', true); return; }
+        tbaApiGet('/api/admin/user/' + encodeURIComponent(name)).then(function (r) {
+          if (r.status !== 200) { msg('user-msg', 'No such user.', true); return; }
+          var u = r.json; currentUser = u.username;
+          var f = [['Username', u.username], ['Role', u.role], ['Email', u.email + (u.emailVerified ? ' (confirmed)' : ' (not confirmed)')], ['Joined', fmtDate(u.joinedAt)], ['Last login', u.lastLogin ? fmtDate(u.lastLogin) : '—'], ['Signed-in sessions', u.sessions], ['Stored items', u.storedValues + ' (' + fmtBytes(u.storedBytes) + ')'], ['Conversations', u.conversations], ['Suspended', u.suspended ? 'Yes' : 'No']];
+          document.getElementById('user-fields').innerHTML = f.map(function (x) { return '<div><b>' + esc(x[0]) + '</b>' + esc(x[1]) + '</div>'; }).join('');
+          document.getElementById('user-detail').hidden = false; document.getElementById('delete-confirm').value = '';
+        });
+      }
+      document.getElementById('user-find').addEventListener('click', function () { findUser(document.getElementById('user-lookup').value.trim()); });
+      document.getElementById('user-lookup').addEventListener('keydown', function (e) { if (e.key === 'Enter') findUser(this.value.trim()); });
+      var ACT_TEXT = { 'signout': 'Signed out everywhere', 'verify-email': 'Email marked as confirmed', 'send-reset': 'Password reset email sent' };
+      document.querySelectorAll('[data-act]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          var act = b.getAttribute('data-act');
+          tbaApi('/api/admin/user/' + act, { username: currentUser }).then(function (r) {
+            tbaShowToast(r.status === 200 ? ACT_TEXT[act] : 'That did not work', r.status === 200 ? 'success' : 'error');
+            findUser(currentUser); loadAudit(true);
+          });
+        });
+      });
+      document.getElementById('user-export').addEventListener('click', function () {
+        tbaApiGet('/api/admin/user/' + encodeURIComponent(currentUser) + '/export').then(function (r) {
+          if (r.status !== 200) return;
+          var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(r.json, null, 2)], { type: 'application/json' })); a.download = currentUser + '-data.json';
+          document.body.appendChild(a); a.click(); a.remove(); loadAudit(true);
+        });
+      });
+      document.getElementById('user-delete').addEventListener('click', function () {
+        var typed = document.getElementById('delete-confirm').value.trim();
+        if (typed !== currentUser) { msg('user-msg', 'Type the username exactly to confirm.', true); return; }
+        tbaApi('/api/admin/user/delete', { username: currentUser, confirm: typed }).then(function (r) {
+          if (r.status === 200) { tbaShowToast('Account deleted', 'success'); document.getElementById('user-detail').hidden = true; msg('user-msg', 'Deleted ' + currentUser + '.'); loadHealth(); loadAudit(true); }
+          else msg('user-msg', 'Could not delete.', true);
+        });
+      });
+
+      var oldest = 0, actionsFilled = false;
+      function loadAudit(reset) {
+        var action = document.getElementById('audit-action').value;
+        var url = '/api/admin/audit?limit=100' + (action ? '&action=' + encodeURIComponent(action) : '') + (!reset && oldest ? '&before=' + oldest : '');
+        tbaApiGet(url).then(function (r) {
+          if (r.status !== 200) return;
+          if (!actionsFilled || reset) {
+            var sel = document.getElementById('audit-action'), cur = sel.value;
+            sel.innerHTML = '<option value="">All actions</option>' + r.json.actions.map(function (a) { return '<option value="' + esc(a) + '">' + esc(a) + '</option>'; }).join('');
+            sel.value = cur; actionsFilled = true;
+          }
+          var rows = r.json.rows.map(function (x) { return '<tr><td>' + esc(fmtDate(x.at)) + '</td><td>' + esc(x.actor || '—') + '</td><td class="mono">' + esc(x.action) + '</td><td>' + esc(x.detail || '') + '</td></tr>'; }).join('');
+          var body = document.getElementById('audit-rows');
+          body.innerHTML = reset ? rows : body.innerHTML + rows;
+          if (r.json.rows.length) oldest = r.json.rows[r.json.rows.length - 1].id;
+          document.getElementById('audit-more').hidden = r.json.rows.length < 100;
+          if (reset && !r.json.rows.length) body.innerHTML = '<tr><td colspan="4">Nothing recorded yet.</td></tr>';
+        });
+      }
+      document.getElementById('audit-refresh').addEventListener('click', function () { oldest = 0; loadAudit(true); });
+      document.getElementById('audit-action').addEventListener('change', function () { oldest = 0; loadAudit(true); });
+      document.getElementById('audit-more').addEventListener('click', function () { loadAudit(false); });
+
+      loadHealth(); loadBackups(); loadAudit(true);
+    })();
+  }
+</script>
+</body>
+</html>

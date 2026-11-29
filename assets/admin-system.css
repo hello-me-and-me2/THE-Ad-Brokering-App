@@ -1,0 +1,15 @@
+.sys-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 4px; }
+.sys-card { border: 1px solid var(--border, rgba(128,128,128,.25)); border-radius: 12px; padding: 14px; }
+.sys-card .n { font-size: 24px; font-weight: 700; }
+.sys-card .l { font-size: 12px; opacity: .7; margin-top: 2px; }
+.sys-card.warn { border-color: #d6604f; }
+.sys-warn { color: #d6604f; font-weight: 600; margin: 10px 0 0; }
+.sys-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0; }
+.sys-row input, .sys-row select { padding: 9px 11px; border-radius: 8px; border: 1px solid var(--border, rgba(128,128,128,.35)); background: transparent; color: inherit; font: inherit; min-width: 0; }
+.sys-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.sys-table th, .sys-table td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border, rgba(128,128,128,.2)); vertical-align: top; word-break: break-word; }
+.sys-table td.mono, .sys-mono { font-family: 'JetBrains Mono', monospace; font-size: 12px; }
+.sys-scroll { overflow-x: auto; }
+.sys-detail { margin-top: 12px; display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px 16px; font-size: 13px; }
+.sys-detail b { display: block; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; opacity: .65; }
+.sys-note { font-size: 12px; opacity: .7; margin: 6px 0 0; }

@@ -35,6 +35,8 @@ function loadConfig(overrides = {}) {
       apiKey: pick('mailApiKey', 'MAIL_API_KEY', ''),
       from: pick('mailFrom', 'MAIL_FROM', 'THE INTROductory <no-reply@localhost>')
     },
+    backupKeep: Number(pick('backupKeep', 'BACKUP_KEEP', 14)),
+    backupIntervalHours: Number(pick('backupIntervalHours', 'BACKUP_INTERVAL_HOURS', 6)),
     scrypt: { N: Number(pick('scryptN', 'SCRYPT_N', 65536)), r: 8, p: 1 },
     plan: { name: 'Standard', monthlyPrice: 0 },
     // Contract signing is OFF in the live site. The earlier version that had it is kept in git (tag archive/with-signing).

@@ -56,6 +56,10 @@ Also: CSRF (same-origin check + custom header + per-session token), HttpOnly/Sam
 
 Real one-to-one messaging runs through the server (`server/messages.js`). A conversation starts as a request the other person must accept; declines are silent, blocked/suspended/unknown users all get the same "unavailable" answer, and requests (20/hour) and messages (60/minute) are rate limited. Messages are validated and length-capped, rendered as text only (never HTML), visible only to the two people in them (admins can't read them), and deleted with the account. A contract can only be linked by its owner, and the other person gets a read-only copy. Messages are not end-to-end encrypted.
 
+## Admin → System
+
+Admin-only (separate login, CSRF-protected, rate-limited). Health numbers, one-click and scheduled database snapshots (kept at mode 0600, pruned to `BACKUP_KEEP`), restore one person from a snapshot, user lookup with sign-out-everywhere / mark email confirmed / send reset email / download their data / delete (typed confirmation), and an audit log of logins, resets and every admin action. Private message contents are never shown or exported. Snapshots stay on the server's disk: copy them off-server (step 5 above).
+
 ## Known limits (honest)
 
 - The ten built-in demo profiles can't receive messages (they aren't real accounts). Remove them before launch.

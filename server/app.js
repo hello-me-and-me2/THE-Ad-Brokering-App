@@ -10,6 +10,7 @@ const policy = require('./policy');
 const { createMailer } = require('./mailer');
 const { SEED_USERNAMES } = require('./seeds');
 const { createMessages } = require('./messages');
+const { createAdmin } = require('./admin');
 
 const STATIC_EXT = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.webp': 'image/webp', '.webmanifest': 'application/manifest+json' };
 const PUBLIC_DIRS = new Set(['assets']);
@@ -271,12 +272,41 @@ function createApp(overrides = {}) {
     return s;
   };
 
+  function deleteAccount(username) {
+    const acct = { username };
+    tx(db, () => {
+      db.prepare('DELETE FROM sessions WHERE username = ?').run(acct.username);
+      db.prepare('DELETE FROM kv_private WHERE username = ?').run(acct.username);
+      // Remove what they published (posts, briefs, reviews, applications...) — but never other people's items.
+      const OWN = ['author', 'owner', 'from', 'reporter', 'sender', 'username', 'applicant', 'by', 'createdBy', 'authorUsername', 'fromUsername'];
+      for (const [gk, rule] of Object.entries(policy.GLOBALS)) {
+        if (rule.kind !== 'list') continue;
+        const cur = readGlobal(gk); if (!Array.isArray(cur)) continue;
+        const kept = cur.filter((it) => !(it && OWN.some((f) => typeof it[f] === 'string' && it[f].toLowerCase() === acct.username.toLowerCase())));
+        if (kept.length !== cur.length) db.prepare('UPDATE kv_global SET value = ? WHERE key = ?').run(JSON.stringify(kept), gk);
+      }
+      db.prepare('DELETE FROM kv_global WHERE key = ?').run('tba_profile_views_' + acct.username.toLowerCase());
+      msgs.purgeUser(acct.username);
+      db.prepare('DELETE FROM tokens WHERE username = ?').run(acct.username);
+      db.prepare('DELETE FROM esign_codes WHERE username = ?').run(acct.username);
+      db.prepare('DELETE FROM accounts WHERE username = ?').run(acct.username);
+    });
+  }
+
+  const admin = createAdmin({ db, config, msgs, readGlobal, issueToken, mailLater, deleteAccount, log });
+  if (config.backupIntervalHours > 0) { const t = setInterval(() => { try { admin.createBackup(); } catch (e) { log(null, 'backup-failed', e.message); } }, config.backupIntervalHours * 3600000); t.unref(); }
+
   // ---------- API ----------
   async function api(req, res, url) {
     const ip = clientIp(req);
     const method = req.method; const p = url.pathname;
     if (!limiter.hit('api:' + ip, L.apiPerIpPerMin, 60000).ok) return fail(res, 429, 'rate-limited');
 
+    if (p.startsWith('/api/admin/') && !['/api/admin/login', '/api/admin/logout'].includes(p) && method === 'GET') {
+      if (!getSession(req, true)) return fail(res, 401, 'unauthenticated');
+      if (admin.handle(req, res, url, {}, { sendJson, fail }) !== false) return;
+      return fail(res, 404, 'not-found');
+    }
     if (method === 'GET') {
       if (p === '/api/boot') {
         const admin = getSession(req, true); const s = getSession(req, false);
@@ -415,6 +445,11 @@ function createApp(overrides = {}) {
       log('admin', 'admin-login');
       return sendJson(res, 200, { ok: true, csrf });
     }
+    if (p.startsWith('/api/admin/') && !['/api/admin/login', '/api/admin/logout'].includes(p)) {
+      if (!getSession(req, true)) return fail(res, 401, 'unauthenticated');
+      if (admin.handle(req, res, url, body, { sendJson, fail }) !== false) return;
+      return fail(res, 404, 'not-found');
+    }
     if (p === '/api/admin/logout') { endSession(req, true); clearCookie(res, adminCookieName); return sendJson(res, 200, { ok: true }); }
 
     if (p === '/api/messages/request' || p === '/api/messages/respond' || p === '/api/messages/send') {
@@ -469,23 +504,7 @@ function createApp(overrides = {}) {
       const s = requireUser(req, res); if (!s) return;
       const acct = db.prepare('SELECT * FROM accounts WHERE username = ?').get(s.username);
       if (!(await sec.verifyPassword(String(body.password || ''), acct.pw_hash))) return fail(res, 403, 'wrong-password');
-      tx(db, () => {
-        db.prepare('DELETE FROM sessions WHERE username = ?').run(acct.username);
-        db.prepare('DELETE FROM kv_private WHERE username = ?').run(acct.username);
-        // Remove what they published (posts, briefs, reviews, applications...) — but never other people's items.
-        const OWN = ['author', 'owner', 'from', 'reporter', 'sender', 'username', 'applicant', 'by', 'createdBy', 'authorUsername', 'fromUsername'];
-        for (const [gk, rule] of Object.entries(policy.GLOBALS)) {
-          if (rule.kind !== 'list') continue;
-          const cur = readGlobal(gk); if (!Array.isArray(cur)) continue;
-          const kept = cur.filter((it) => !(it && OWN.some((f) => typeof it[f] === 'string' && it[f].toLowerCase() === acct.username.toLowerCase())));
-          if (kept.length !== cur.length) db.prepare('UPDATE kv_global SET value = ? WHERE key = ?').run(JSON.stringify(kept), gk);
-        }
-        db.prepare('DELETE FROM kv_global WHERE key = ?').run('tba_profile_views_' + acct.username.toLowerCase());
-        msgs.purgeUser(acct.username);
-        db.prepare('DELETE FROM tokens WHERE username = ?').run(acct.username);
-        db.prepare('DELETE FROM esign_codes WHERE username = ?').run(acct.username);
-        db.prepare('DELETE FROM accounts WHERE username = ?').run(acct.username);
-      });
+      deleteAccount(acct.username);
       clearCookie(res, cookieName); log(acct.username, 'account-deleted');
       return sendJson(res, 200, { ok: true });
     }
