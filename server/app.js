@@ -9,6 +9,7 @@ const sec = require('./security');
 const policy = require('./policy');
 const { createMailer } = require('./mailer');
 const { SEED_USERNAMES } = require('./seeds');
+const { createMessages } = require('./messages');
 
 const STATIC_EXT = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.webp': 'image/webp', '.webmanifest': 'application/manifest+json' };
 const PUBLIC_DIRS = new Set(['assets']);
@@ -28,6 +29,13 @@ function createApp(overrides = {}) {
   // A real hash to compare against when the account doesn't exist, so "no such user" and "wrong password" take the same time.
   let dummyHash = null;
   const getDummy = async () => dummyHash || (dummyHash = await sec.hashPassword('not-a-real-password', config.scrypt));
+
+  const isBlocked = (owner, other) => {
+    const r = db.prepare('SELECT value FROM kv_private WHERE username = ? AND key = ?').get(owner, 'tba_blocked_' + String(owner).toLowerCase());
+    if (!r) return false;
+    try { const list = JSON.parse(r.value); return Array.isArray(list) && list.some((u) => String(u).toLowerCase() === String(other).toLowerCase()); } catch (e) { return false; }
+  };
+  const msgs = createMessages({ db, limiter, readGlobal: (k) => { const r = db.prepare('SELECT value FROM kv_global WHERE key = ?').get(k); if (!r) return null; try { return JSON.parse(r.value); } catch (e) { return null; } }, isBlocked });
 
   // ---------- request helpers ----------
   function clientIp(req) {
@@ -191,7 +199,7 @@ function createApp(overrides = {}) {
           let next;
           if (rule.kind === 'list' && !admin) {
             const cur = readGlobal(key) || [];
-            try { next = policy.mergeList(Array.isArray(cur) ? cur : [], parsed === null ? [] : parsed, me); } catch (e) { rejected.push(key); continue; }
+            try { next = policy.mergeList(Array.isArray(cur) ? cur : [], parsed === null ? [] : parsed, me, { ownerOnly: key === 'tba_contracts' }); } catch (e) { rejected.push(key); continue; }
           } else next = parsed;
           if (next === null) db.prepare('DELETE FROM kv_global WHERE key = ?').run(key);
           else {
@@ -274,7 +282,13 @@ function createApp(overrides = {}) {
         const admin = getSession(req, true); const s = getSession(req, false);
         const adminMode = !!admin && /admin/.test(String(url.searchParams.get('scope') || ''));
         const sess = adminMode ? admin : s;
-        return sendJson(res, 200, { ok: true, features: config.features, user: !adminMode && s ? { username: s.user.username, role: s.user.role } : null, admin: adminMode, csrf: sess ? sess.csrf : null, data: sess ? bootData(adminMode ? { username: null } : s, adminMode) : {} });
+        return sendJson(res, 200, { ok: true, features: config.features, user: !adminMode && s ? { username: s.user.username, role: s.user.role } : null, admin: adminMode, csrf: sess ? sess.csrf : null, data: sess ? bootData(adminMode ? { username: null } : s, adminMode) : {}, messages: !adminMode && s ? msgs.list(s.username, 0) : null });
+      }
+      if (p === '/api/messages') {
+        const s = requireUser(req, res); if (!s) return;
+        const out = msgs.list(s.username, url.searchParams.get('since'));
+        out.contracts = canonicalGlobal('tba_contracts', s, false);
+        return sendJson(res, 200, Object.assign({ ok: true }, out));
       }
       if (p === '/api/health') return sendJson(res, 200, { ok: true });
       if (p.startsWith('/api/invite/')) {
@@ -286,7 +300,7 @@ function createApp(overrides = {}) {
       if (p === '/api/account/export') {
         const s = requireUser(req, res); if (!s) return;
         const rows = db.prepare('SELECT key, value FROM kv_private WHERE username = ?').all(s.username);
-        const out = { account: { username: s.user.username, email: s.user.email, role: s.user.role, joinedAt: s.user.created_at }, data: {} };
+        const out = { account: { username: s.user.username, email: s.user.email, role: s.user.role, joinedAt: s.user.created_at }, data: {}, messages: msgs.list(s.username, 0).messages };
         rows.forEach((r) => { if (!policy.HIDDEN_BASES.has(policy.privateKeyFor(r.key, s.username))) out.data[r.key] = r.value; });
         return sendJson(res, 200, out);
       }
@@ -403,6 +417,16 @@ function createApp(overrides = {}) {
     }
     if (p === '/api/admin/logout') { endSession(req, true); clearCookie(res, adminCookieName); return sendJson(res, 200, { ok: true }); }
 
+    if (p === '/api/messages/request' || p === '/api/messages/respond' || p === '/api/messages/send') {
+      const s = requireUser(req, res); if (!s) return;
+      const to = typeof body.to === 'string' && sec.validUsername(body.to) ? body.to : null;
+      if (!to) return fail(res, 400, 'bad-request');
+      let r;
+      if (p === '/api/messages/request') r = msgs.request(s.username, to, body.text);
+      else if (p === '/api/messages/respond') r = msgs.respond(s.username, to, body.accept === true);
+      else r = msgs.send(s.username, to, body.message, (id) => { const l = readGlobal('tba_contracts'); return Array.isArray(l) && l.some((c) => c && c.id === id && typeof c.owner === 'string' && c.owner.toLowerCase() === s.username.toLowerCase() && Array.isArray(c.participants) && c.participants.some((x) => String(x).toLowerCase() === to.toLowerCase())); });
+      return r.error ? fail(res, r.status, r.error) : sendJson(res, 200, Object.assign({ ok: true }, r));
+    }
     if (p === '/api/logout') { endSession(req, false); clearCookie(res, cookieName); return sendJson(res, 200, { ok: true }); }
 
     if (p === '/api/kv') {
@@ -457,6 +481,7 @@ function createApp(overrides = {}) {
           if (kept.length !== cur.length) db.prepare('UPDATE kv_global SET value = ? WHERE key = ?').run(JSON.stringify(kept), gk);
         }
         db.prepare('DELETE FROM kv_global WHERE key = ?').run('tba_profile_views_' + acct.username.toLowerCase());
+        msgs.purgeUser(acct.username);
         db.prepare('DELETE FROM tokens WHERE username = ?').run(acct.username);
         db.prepare('DELETE FROM esign_codes WHERE username = ?').run(acct.username);
         db.prepare('DELETE FROM accounts WHERE username = ?').run(acct.username);

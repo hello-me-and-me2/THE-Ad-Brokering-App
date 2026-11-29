@@ -39,7 +39,7 @@ const GLOBALS = {
   tba_local_accounts: { kind: 'readonly', read: 'all' },
   tba_reset_tokens: { kind: 'readonly', read: 'none' }
 };
-const INVOLVED_FIELDS = ['author', 'from', 'to', 'owner', 'user', 'username', 'reporter', 'reported', 'target', 'sender', 'recipient', 'applicant', 'brand', 'business', 'influencer', 'creator', 'by', 'createdBy', 'authorUsername', 'partyA', 'partyB', 'parties'];
+const INVOLVED_FIELDS = ['author', 'from', 'to', 'owner', 'user', 'username', 'reporter', 'reported', 'target', 'sender', 'recipient', 'applicant', 'brand', 'business', 'influencer', 'creator', 'by', 'createdBy', 'authorUsername', 'partyA', 'partyB', 'parties', 'participants'];
 // Profile view counters are per-profile open keys.
 const OPEN_PREFIXES = ['tba_profile_views_'];
 const LOCAL_ONLY = new Set(['tba_authed', 'tba_username', 'tba_role', 'tba_admin_authed', 'tba_terms_accepted', 'tba_terms_accepted_at']);
@@ -78,7 +78,9 @@ const idOf = (item, i) => (item && typeof item === 'object' && item.id !== undef
 // Validates a proposed new list against the stored one for a normal user, and
 // returns the merged result: they can only add/change/remove items they are
 // involved in; everyone else's items are kept exactly as stored.
-function mergeList(oldList, newList, me) {
+function mergeList(oldList, newList, me, opts) {
+  const ownerOnly = !!(opts && opts.ownerOnly);
+  const mine = (it) => (ownerOnly ? !!it && typeof it.owner === 'string' && it.owner.toLowerCase() === String(me).toLowerCase() : mentions(it, me));
   if (!Array.isArray(newList)) throw new Error('bad-shape');
   const oldMap = new Map();
   oldList.forEach((it, i) => oldMap.set(idOf(it, i), it));
@@ -92,17 +94,17 @@ function mergeList(oldList, newList, me) {
   for (const [k, it] of oldMap) {
     seen.add(k);
     if (!newMap.has(k)) { // removal
-      out.push(mentions(it, me) ? null : it);
+      out.push(mine(it) ? null : it);
     } else if (JSON.stringify(newMap.get(k)) === JSON.stringify(it)) {
       out.push(it);
     } else { // change
-      out.push(mentions(it, me) && mentions(newMap.get(k), me) ? newMap.get(k) : it);
+      out.push(mine(it) && mine(newMap.get(k)) ? newMap.get(k) : it);
     }
   }
   const result = out.filter((x) => x !== null);
   for (const [k, it] of newMap) {
     if (seen.has(k)) continue;
-    if (mentions(it, me)) result.push(it); // additions must involve the author
+    if (mine(it)) result.push(it); // additions must involve the author
   }
   return result;
 }

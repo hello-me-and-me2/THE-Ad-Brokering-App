@@ -52,8 +52,13 @@ Also: CSRF (same-origin check + custom header + per-session token), HttpOnly/Sam
 10. **GitHub**: secret scanning + push protection, branch protection, 2FA on every account.
 11. **Before real money**: Stripe Checkout + webhooks. Not built here.
 
+## Messaging
+
+Real one-to-one messaging runs through the server (`server/messages.js`). A conversation starts as a request the other person must accept; declines are silent, blocked/suspended/unknown users all get the same "unavailable" answer, and requests (20/hour) and messages (60/minute) are rate limited. Messages are validated and length-capped, rendered as text only (never HTML), visible only to the two people in them (admins can't read them), and deleted with the account. A contract can only be linked by its owner, and the other person gets a read-only copy. Messages are not end-to-end encrypted.
+
 ## Known limits (honest)
 
+- The ten built-in demo profiles can't receive messages (they aren't real accounts). Remove them before launch.
 - Contract counterpart signing, reviews and the "champion" flag are partly client-asserted. The server stops you altering other people's items but can't prove a counterpart clicked "sign". Real two-party signing needs a server-side contract workflow.
 - The boot payload sends all public profile data to each signed-in user: fine for hundreds of users, not millions.
 - SQLite and in-memory rate limits assume one server process.

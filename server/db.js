@@ -55,6 +55,24 @@ function openDb(config) {
       attempts INTEGER NOT NULL DEFAULT 0,
       verified_until INTEGER NOT NULL DEFAULT 0
     );
+    CREATE TABLE IF NOT EXISTS convos (
+      pair TEXT PRIMARY KEY,
+      a TEXT NOT NULL COLLATE NOCASE,
+      b TEXT NOT NULL COLLATE NOCASE,
+      state TEXT NOT NULL CHECK (state IN ('pending','active','declined')),
+      requester TEXT NOT NULL COLLATE NOCASE,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS convos_a ON convos(a);
+    CREATE INDEX IF NOT EXISTS convos_b ON convos(b);
+    CREATE TABLE IF NOT EXISTS messages (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      pair TEXT NOT NULL,
+      sender TEXT NOT NULL COLLATE NOCASE,
+      body TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS messages_pair ON messages(pair, id);
     CREATE TABLE IF NOT EXISTS audit (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       at TEXT NOT NULL,

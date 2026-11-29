@@ -706,6 +706,7 @@ function tbaGetUserThreads(username) {
 }
 
 function tbaGetSentRequests() {
+  if (TBA_REAL_MSG) return tbaMsgState.convos.filter(function (c) { return c.requester.toLowerCase() === (localStorage.getItem('tba_username') || '').toLowerCase(); }).map(function (c) { return c.with; });
   try {
     return JSON.parse(localStorage.getItem(tbaAccountKey('tba_message_requests')) || '[]');
   } catch (e) {
@@ -714,6 +715,18 @@ function tbaGetSentRequests() {
 }
 
 function tbaAddSentRequest(username) {
+  if (TBA_REAL_MSG) {
+    var me = localStorage.getItem('tba_username');
+    if (!tbaMsgState.convos.some(function (c) { return c.with.toLowerCase() === username.toLowerCase(); })) tbaMsgState.convos.push({ with: username, state: 'pending', requester: me });
+    tbaMsgApi('/api/messages/request', { to: username, text: '' }).then(function (r) {
+      if (r.status !== 200) {
+        tbaMsgState.convos = tbaMsgState.convos.filter(function (c) { return c.with.toLowerCase() !== username.toLowerCase(); });
+        tbaShowToast(r.json && r.json.error === 'not-a-member' ? 'That\'s a demo profile — it can\'t receive messages.' : r.status === 429 ? 'Too many requests — try again later.' : 'That person isn\'t available to message.', 'error');
+        window.dispatchEvent(new CustomEvent('tba-messages'));
+      } else tbaMsgPoll();
+    });
+    return;
+  }
   var sent = tbaGetSentRequests();
   if (sent.indexOf(username) === -1) {
     sent.push(username);
@@ -794,11 +807,103 @@ var TBA_AUTO_REPLIES = [
   "Got it, thank you for the quick reply!"
 ];
 
+// ----- Real messaging (server mode) -----
+// With the backend, conversations are real: they come from the server (the
+// other person is a real account), arrive by polling, and are sent through the
+// API. Without it, the four seeded demo threads below are used as before.
+var TBA_REAL_MSG = !!(window.__TBA_SERVER && window.__TBA_MSG);
+var tbaMsgState = { convos: [], messages: {}, last: 0 };
+function tbaMsgApi(path, body) { return window.tbaApi(path, body); }
+
+function tbaMsgIngest(payload) {
+  if (!payload) return false;
+  var changed = false;
+  (payload.convos || []).forEach(function (c) {
+    var i = tbaMsgState.convos.findIndex(function (x) { return x.with.toLowerCase() === c.with.toLowerCase(); });
+    if (i === -1) { tbaMsgState.convos.push(c); changed = true; }
+    else if (tbaMsgState.convos[i].state !== c.state) { tbaMsgState.convos[i] = c; changed = true; }
+  });
+  (payload.messages || []).forEach(function (m) {
+    var key = m.with.toLowerCase();
+    var list = tbaMsgState.messages[key] || (tbaMsgState.messages[key] = []);
+    if (list.some(function (x) { return x.id === m.id; })) return;
+    // an optimistic local copy of something I just sent is replaced by the real one
+    if (m.mine) { var j = list.findIndex(function (x) { return x.pending && x.text === m.body.text && x.type === m.body.type; }); if (j !== -1) list.splice(j, 1); }
+    list.push(Object.assign({ id: m.id, from: m.mine ? 'me' : 'them', createdAt: new Date(m.at).toISOString() }, m.body));
+    changed = true;
+  });
+  if (payload.last > tbaMsgState.last) tbaMsgState.last = payload.last;
+  if (payload.contracts && window.tbaServerMerge) window.tbaServerMerge({ tba_contracts: payload.contracts });
+  return changed;
+}
+
+var tbaMsgPolling = false;
+function tbaMsgPoll() {
+  if (!TBA_REAL_MSG || tbaMsgPolling) return;
+  tbaMsgPolling = true;
+  window.tbaApiGet('/api/messages?since=' + tbaMsgState.last).then(function (r) {
+    tbaMsgPolling = false;
+    if (r.status === 200 && tbaMsgIngest(r.json)) {
+      window.dispatchEvent(new CustomEvent('tba-messages'));
+      if (window.tbaRefreshNotificationBell) window.tbaRefreshNotificationBell();
+    }
+  }).catch(function () { tbaMsgPolling = false; });
+}
+if (TBA_REAL_MSG) {
+  tbaMsgIngest(window.__TBA_MSG);
+  setInterval(function () { if (!document.hidden) tbaMsgPoll(); }, 4000);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) tbaMsgPoll(); });
+}
+
+var TBA_STATUS_LABELS = { new: 'New', negotiating: 'Negotiating', accepted: 'Accepted', closed: 'Closed' };
+function tbaDeriveThreadStatus(messages) {
+  var state = 'new';
+  messages.forEach(function (m) {
+    if (m.type === 'offer-decision') state = m.decision === 'accepted' ? 'accepted' : 'negotiating';
+    else if (state !== 'accepted') state = 'negotiating';
+  });
+  return state;
+}
+
+function tbaGetMyThreads() {
+  if (!TBA_REAL_MSG) return TBA_MY_THREADS_SEED;
+  return tbaMsgState.convos.filter(function (c) { return c.state === 'active'; }).map(function (c) {
+    var u = tbaGetUserByUsername(c.with);
+    var name = u ? u.name : c.with;
+    var msgs = tbaMsgState.messages[c.with.toLowerCase()] || [];
+    var lastOffer = null;
+    msgs.forEach(function (m) { if (m.type === 'offer') lastOffer = m; });
+    return {
+      username: c.with, displayName: name, subtitle: (u && u.role === 'business' ? 'Business' : 'Creator') + ' · @' + c.with,
+      status: tbaDeriveThreadStatus(msgs), statusLabel: TBA_STATUS_LABELS[tbaDeriveThreadStatus(msgs)],
+      deal: { brand: name, amount: lastOffer ? lastOffer.amount : 0, videos: lastOffer ? lastOffer.videos : 0, deliverables: lastOffer ? lastOffer.deliverables : null, offerBy: lastOffer ? lastOffer.from : 'them', timeline: lastOffer && lastOffer.timeline ? lastOffer.timeline : 'To be agreed', progress: 0 },
+      messages: msgs
+    };
+  }).sort(function (a, b) {
+    var la = a.messages[a.messages.length - 1], lb = b.messages[b.messages.length - 1];
+    return (lb ? lb.createdAt : '').localeCompare(la ? la.createdAt : '');
+  });
+}
+
+// People who've asked to message you and are waiting for a yes or no.
+function tbaGetIncomingMessageRequests() {
+  if (!TBA_REAL_MSG) return [];
+  var me = (localStorage.getItem('tba_username') || '').toLowerCase();
+  return tbaMsgState.convos.filter(function (c) { return c.state === 'pending' && c.requester.toLowerCase() !== me; }).map(function (c) {
+    var first = (tbaMsgState.messages[c.with.toLowerCase()] || [])[0];
+    return { username: c.with, note: first && first.text ? first.text : '' };
+  });
+}
+function tbaRespondMessageRequest(username, accept) {
+  return tbaMsgApi('/api/messages/respond', { to: username, accept: !!accept }).then(function (r) { tbaMsgPoll(); return r.status === 200; });
+}
+
 function tbaGetMyThread(username) {
-  return TBA_MY_THREADS_SEED.find(function (t) { return t.username === username; }) || null;
+  return tbaGetMyThreads().find(function (t) { return t.username.toLowerCase() === String(username).toLowerCase(); }) || null;
 }
 
 function tbaGetMyThreadMessages(username) {
+  if (TBA_REAL_MSG) return (tbaMsgState.messages[String(username).toLowerCase()] || []).slice();
   var key = tbaAccountKey('tba_thread_' + username.toLowerCase());
   try {
     var stored = JSON.parse(localStorage.getItem(key));
@@ -809,6 +914,7 @@ function tbaGetMyThreadMessages(username) {
 }
 
 function tbaSaveMyThreadMessages(username, messages) {
+  if (TBA_REAL_MSG) return;
   localStorage.setItem(tbaAccountKey('tba_thread_' + username.toLowerCase()), JSON.stringify(messages));
 }
 
@@ -843,6 +949,10 @@ function tbaOfferDeliverablesLabel(offer) {
 }
 
 function tbaGetMyThreadProgress(username) {
+  if (TBA_REAL_MSG) {
+    var st = tbaDeriveThreadStatus(tbaGetMyThreadMessages(username));
+    return st === 'accepted' ? 100 : st === 'negotiating' ? Math.min(95, 15 + tbaGetMyThreadMessages(username).length * 5) : 5;
+  }
   var stored = localStorage.getItem(tbaAccountKey('tba_progress_' + username.toLowerCase()));
   if (stored !== null) return parseInt(stored, 10);
   var seed = tbaGetMyThread(username);
@@ -858,6 +968,11 @@ function tbaSaveMyThreadProgress(username, progress) {
 // nothing used to let it actually change once an offer got decided.
 // Stored the same account-scoped way as everything else per-thread.
 function tbaGetMyThreadStatus(username) {
+  if (TBA_REAL_MSG) {
+    try { var kept = JSON.parse(localStorage.getItem(tbaAccountKey('tba_thread_status_' + username.toLowerCase())) || 'null'); if (kept && kept.status === 'closed') return kept; } catch (e) {}
+    var d = tbaDeriveThreadStatus(tbaGetMyThreadMessages(username));
+    return { status: d, statusLabel: TBA_STATUS_LABELS[d] };
+  }
   try {
     var stored = JSON.parse(localStorage.getItem(tbaAccountKey('tba_thread_status_' + username.toLowerCase())) || 'null');
     if (stored && stored.status) return stored;
@@ -871,6 +986,22 @@ function tbaSaveMyThreadStatus(username, status, statusLabel) {
 }
 
 function tbaAppendMyThreadMessage(username, message) {
+  if (TBA_REAL_MSG) {
+    if (message.from !== 'me') return tbaGetMyThreadMessages(username); // the other side is a real person now
+    if (message.type === 'contract' && window.tbaFlush) window.tbaFlush(); // the server checks the contract exists before it links it
+    var key = username.toLowerCase();
+    var list = tbaMsgState.messages[key] || (tbaMsgState.messages[key] = []);
+    var body = {}; Object.keys(message).forEach(function (k) { if (k !== 'from' && k !== 'createdAt' && k !== 'id') body[k] = message[k]; });
+    list.push(Object.assign({ id: 'tmp' + Date.now() + Math.random(), pending: true, from: 'me', createdAt: new Date().toISOString() }, body));
+    tbaMsgApi('/api/messages/send', { to: username, message: body }).then(function (r) {
+      if (r.status !== 200) {
+        tbaMsgState.messages[key] = (tbaMsgState.messages[key] || []).filter(function (m) { return !m.pending; });
+        tbaShowToast(r.status === 429 ? 'You\'re sending too fast — slow down a little.' : 'That message couldn\'t be sent.', 'error');
+        window.dispatchEvent(new CustomEvent('tba-messages'));
+      } else tbaMsgPoll();
+    });
+    return list;
+  }
   var messages = tbaGetMyThreadMessages(username);
   if (!message.createdAt) message.createdAt = new Date().toISOString();
   messages.push(message);
@@ -1185,13 +1316,13 @@ function tbaGetProfileViewsLast7Days(username) {
 // sync, and no placeholder numbers.
 
 function tbaGetActiveConversationsCount() {
-  return TBA_MY_THREADS_SEED.filter(function (t) { return t.status !== 'closed'; }).length;
+  return tbaGetMyThreads().filter(function (t) { return t.status !== 'closed'; }).length;
 }
 
 // Threads where the other side's most recent message is an offer you
 // haven't countered or accepted yet.
 function tbaGetNewOffersCount() {
-  return TBA_MY_THREADS_SEED.filter(function (t) {
+  return tbaGetMyThreads().filter(function (t) {
     var messages = tbaGetMyThreadMessages(t.username);
     var last = messages[messages.length - 1];
     return last && last.type === 'offer' && last.from === 'them';
@@ -1204,7 +1335,7 @@ function tbaGetResponseRate() {
   var withIncoming = 0;
   var responded = 0;
 
-  TBA_MY_THREADS_SEED.forEach(function (t) {
+  tbaGetMyThreads().forEach(function (t) {
     var messages = tbaGetMyThreadMessages(t.username);
     var firstIncomingIndex = messages.findIndex(function (m) { return m.from === 'them'; });
     if (firstIncomingIndex === -1) return;
@@ -1223,7 +1354,7 @@ function tbaGetResponseRate() {
 // stat); omit it for the whole device's total (the sign-in page's and
 // admin's platform-wide figures, which are intentionally everyone's).
 function tbaGetDealsClosedCount(onlyMine) {
-  var closedUsernames = TBA_MY_THREADS_SEED
+  var closedUsernames = tbaGetMyThreads()
     .filter(function (t) { return t.status === 'closed'; })
     .map(function (t) { return t.username.toLowerCase(); });
 
@@ -1245,7 +1376,7 @@ function tbaGetDealsClosedCount(onlyMine) {
 // freeform), so a thread's own negotiated offer is the one place a
 // dollar figure actually exists to total or average.
 function tbaGetSettledDealAmounts() {
-  return TBA_MY_THREADS_SEED.map(function (t) {
+  return tbaGetMyThreads().map(function (t) {
     var statusNow = tbaGetMyThreadStatus(t.username);
     if (statusNow.status !== 'accepted' && statusNow.status !== 'closed') return null;
     var offer = tbaGetCurrentOffer(t.username);
@@ -1271,7 +1402,7 @@ function tbaGetAverageDealSize() {
 // tbaGetMyThreadStatus can return.
 function tbaGetThreadStatusCounts() {
   var counts = { new: 0, negotiating: 0, accepted: 0, closed: 0 };
-  TBA_MY_THREADS_SEED.forEach(function (t) {
+  tbaGetMyThreads().forEach(function (t) {
     var statusNow = tbaGetMyThreadStatus(t.username);
     if (counts.hasOwnProperty(statusNow.status)) counts[statusNow.status]++;
   });
@@ -3179,7 +3310,7 @@ function tbaGetActivityFor(username) {
   }
 
   if (isYou) {
-    TBA_MY_THREADS_SEED.forEach(function (t) {
+    tbaGetMyThreads().forEach(function (t) {
       if (t.status === 'closed') {
         activities.push({
           icon: '🤝', text: 'Closed a deal with ' + t.displayName, date: null,
@@ -3572,7 +3703,7 @@ function tbaGetNotifications() {
 
   var notifications = [];
 
-  TBA_MY_THREADS_SEED.forEach(function (t) {
+  tbaGetMyThreads().forEach(function (t) {
     var messages = tbaGetMyThreadMessages(t.username);
     messages.forEach(function (m, i) {
       if (m.from !== 'them' || !m.createdAt) return;

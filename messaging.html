@@ -169,10 +169,14 @@
   var chatInputEl = document.getElementById('chat-input');
   var chatSendBtn = document.getElementById('chat-send-btn');
 
-  var activeThreadUsername = TBA_MY_THREADS_SEED[0].username;
+  var initialThreads = tbaGetMyThreads();
+  var activeThreadUsername = initialThreads.length ? initialThreads[0].username : null;
 
-  document.getElementById('threads-stat').textContent =
-    TBA_MY_THREADS_SEED.length + ' active thread' + (TBA_MY_THREADS_SEED.length === 1 ? '' : 's');
+  function updateThreadsStat() {
+    var n = tbaGetMyThreads().length;
+    document.getElementById('threads-stat').textContent = n + ' active thread' + (n === 1 ? '' : 's');
+  }
+  updateThreadsStat();
 
   function lastMessagePreview(username) {
     var messages = tbaGetMyThreadMessages(username);
@@ -193,9 +197,25 @@
     return last.text;
   }
 
+  function renderRequestsBlock() {
+    var reqs = tbaGetIncomingMessageRequests();
+    if (!reqs.length) return '';
+    return '<div class="thread-list-header">Requests (' + reqs.length + ')</div>' + reqs.map(function (r) {
+      var u = tbaGetUserByUsername(r.username);
+      return '<div class="thread-item request-item" data-req="' + escapeHtml(r.username) + '">' +
+        '<div class="t-name"><a href="profile.html?u=' + encodeURIComponent(r.username) + '" style="text-decoration:none;color:inherit;">' + escapeHtml(u ? u.name : r.username) + '</a></div>' +
+        '<div class="t-preview">' + escapeHtml(r.note || 'Wants to message you') + '</div>' +
+        '<div class="offer-decision-row"><button type="button" class="btn-accept-offer" data-req-accept="' + escapeHtml(r.username) + '">Accept</button>' +
+        '<button type="button" class="btn-decline-offer" data-req-decline="' + escapeHtml(r.username) + '">Decline</button></div></div>';
+    }).join('');
+  }
+
   function renderThreadList() {
-    threadListEl.innerHTML = '<div class="thread-list-header">Conversations</div>' +
-      TBA_MY_THREADS_SEED.map(function (t) {
+    updateThreadsStat();
+    var threadsNow = tbaGetMyThreads();
+    threadListEl.innerHTML = renderRequestsBlock() + '<div class="thread-list-header">Conversations</div>' +
+      (threadsNow.length ? '' : '<div class="t-preview" style="padding:12px 16px;">No conversations yet. Find someone in Search or The Network and send a message request.</div>') +
+      threadsNow.map(function (t) {
         var active = t.username === activeThreadUsername ? ' active' : '';
         var statusNow = tbaGetMyThreadStatus(t.username);
         return (
@@ -207,7 +227,20 @@
         );
       }).join('');
 
-    threadListEl.querySelectorAll('.thread-item').forEach(function (item) {
+    threadListEl.querySelectorAll('[data-req-accept],[data-req-decline]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var who = btn.getAttribute('data-req-accept') || btn.getAttribute('data-req-decline');
+        var accept = btn.hasAttribute('data-req-accept');
+        btn.disabled = true;
+        tbaRespondMessageRequest(who, accept).then(function () {
+          tbaShowToast(accept ? 'Request accepted — say hello' : 'Request declined');
+          if (accept && !activeThreadUsername) activeThreadUsername = who;
+          renderThreadList(); renderChat();
+        });
+      });
+    });
+
+    threadListEl.querySelectorAll('.thread-item:not(.request-item)').forEach(function (item) {
       item.addEventListener('click', function (e) {
         if (e.target.closest('a')) return;
         activeThreadUsername = item.getAttribute('data-username');
@@ -270,7 +303,7 @@
       '<div class="deal-field"><label>Status</label><span class="t-tag ' + statusNow.status + '">' + escapeHtml(statusNow.statusLabel) + '</span></div>' +
       '<div class="deal-field">' +
       '<label>Current Offer <span class="offer-by">' + (offer.from === 'me' ? 'Proposed by You' : 'Proposed by Them') + '</span></label>' +
-      '<div class="val money">$' + offer.amount.toLocaleString() + '</div>' +
+      '<div class="val money">' + (offer.amount ? '$' + offer.amount.toLocaleString() : 'No offer yet') + '</div>' +
       '<div class="val offer-video-count">' + escapeHtml(tbaOfferDeliverablesLabel(offer)) + '</div>' +
       '</div>' +
       '<div class="deal-field"><label>Timeline</label><div class="val">' + escapeHtml(timeline) + '</div></div>' +
@@ -296,8 +329,16 @@
   }
 
   function renderChat() {
-    var thread = tbaGetMyThread(activeThreadUsername);
-    if (!thread) return;
+    var thread = activeThreadUsername ? tbaGetMyThread(activeThreadUsername) : null;
+    if (!thread) {
+      chatTitleEl.textContent = 'No conversation selected';
+      chatSubtitleEl.textContent = '';
+      chatBodyEl.innerHTML = '<div class="t-preview" style="padding:24px;">Pick a conversation, or accept a request, to start talking.</div>';
+      dealPanelEl.innerHTML = '';
+      chatInputEl.disabled = true; chatSendBtn.disabled = true;
+      return;
+    }
+    chatInputEl.disabled = false; chatSendBtn.disabled = false;
 
     chatTitleEl.textContent = thread.displayName;
     chatSubtitleEl.textContent = thread.subtitle;
@@ -384,6 +425,7 @@
   // off the current terms. Same "simulate it locally" approach used
   // elsewhere in the app since there's no real backend.
   function simulateReply(username) {
+    if (TBA_REAL_MSG) return; // the other side is a real person now
     var thread = tbaGetMyThread(username);
 
     var typingBubble = document.createElement('div');
@@ -442,7 +484,7 @@
 
   function sendMessage() {
     var text = chatInputEl.value.trim();
-    if (!text) return;
+    if (!text || !activeThreadUsername) return;
     chatInputEl.value = '';
     sendMyMessage({ from: 'me', text: text });
   }
@@ -493,6 +535,14 @@
   renderThreadList();
   renderChat();
 
+  // New messages arrive by polling (server mode).
+  window.addEventListener('tba-messages', function () {
+    if (activeThreadUsername && !tbaGetMyThread(activeThreadUsername)) activeThreadUsername = null;
+    if (!activeThreadUsername) { var ts = tbaGetMyThreads(); if (ts.length) activeThreadUsername = ts[0].username; }
+    renderThreadList();
+    renderChat();
+  });
+
   // Deep link from a notification: ?thread=<username>
   (function () {
     var threadParam = new URLSearchParams(window.location.search).get('thread');
@@ -522,7 +572,7 @@
   function renderContractsList() {
     contractState.view = 'list';
     var myUsername = localStorage.getItem('tba_username');
-    var contracts = tbaGetContracts().filter(function (c) { return c.owner === myUsername; });
+    var contracts = tbaGetContracts().filter(function (c) { return c.owner === myUsername || (TBA_REAL_MSG && c.participants.some(function (p) { return p.toLowerCase() === (myUsername || '').toLowerCase(); })); });
 
     var html =
       '<div class="contracts-head">' +
@@ -578,7 +628,7 @@
       '<h2>New Contract</h2>' +
       '<p class="contracts-sub">Which conversation(s) is this contract for? Pick one for a standard contract, or several for a multi-party deal.</p>' +
       '<div class="thread-select-grid">' +
-      TBA_MY_THREADS_SEED.map(function (t) {
+      tbaGetMyThreads().map(function (t) {
         var checked = contractState.selectedThreads.indexOf(t.username) !== -1 ? ' checked' : '';
         return (
           '<label class="thread-select-card">' +
@@ -1053,6 +1103,7 @@
   // throughout this app. Only used for standard (single-counterpart)
   // contracts — multi-party contracts skip straight to signatures.
   function simulateContractReaction(id, username) {
+    if (TBA_REAL_MSG) return;
     setTimeout(function () {
       var contract = tbaGetContract(id);
       if (!contract || contract.status === 'agreed') return;
@@ -1084,6 +1135,10 @@
     var isMulti = contract.participants.length > 1;
     var names = contractParticipantNames(contract);
     var latest = contract.versions[contract.versions.length - 1];
+    // A contract someone else drafted and shared with you is read-only for you:
+    // ask for changes in the chat, and they revise and resend it.
+    var isOwner = contract.owner === localStorage.getItem('tba_username');
+    if (!isOwner) { var ownerUser = tbaGetUserByUsername(contract.owner); names = ownerUser ? ownerUser.name : '@' + contract.owner; }
 
     var versionsHtml = contract.versions.length > 1
       ? '<div class="version-chips">' + contract.versions.map(function (v, i) {
@@ -1094,7 +1149,9 @@
       : '';
 
     var actionsHtml = '';
-    if (contract.status === 'draft') {
+    if (!isOwner) {
+      actionsHtml += '<p class="contract-waiting">Drafted by ' + escapeHtml(names) + '. To ask for changes, reply in your conversation with them and they can revise it.</p>';
+    } else if (contract.status === 'draft') {
       actionsHtml += '<button type="button" class="btn-contract-action" id="send-contract-btn">Send to ' + escapeHtml(names) + '</button>';
     } else if (contract.status !== 'agreed') {
       if (!isMulti) {
@@ -1108,7 +1165,7 @@
         actionsHtml += '<p class="contract-waiting">Sent to ' + contract.participants.length + ' parties — draft shared.</p>';
       }
     }
-    if (contract.status !== 'draft' && contract.status !== 'agreed') {
+    if (isOwner && contract.status !== 'draft' && contract.status !== 'agreed') {
       actionsHtml += '<button type="button" class="btn-contract-action" id="agree-contract-btn" title="A record that you both settled these terms. It is not a signature and not legally binding.">Mark as Agreed</button>';
     }
     actionsHtml += '<button type="button" class="btn-contract-action btn-download" id="download-contract-btn">Download</button>';
@@ -1130,7 +1187,7 @@
     var html =
       '<a class="contracts-back" id="contracts-back-viewer">&larr; Back to Contracts</a>' +
       '<div class="contract-viewer-head">' +
-      '<div><h2>' + escapeHtml(contract.name) + '</h2><p>With ' + escapeHtml(names) + '</p></div>' +
+      '<div><h2>' + escapeHtml(contract.name) + '</h2><p>' + (isOwner ? 'With ' : 'From ') + escapeHtml(names) + '</p></div>' +
       '<span class="contract-status status-' + contract.status + '">' + contractStatusLabel(contract.status) + '</span>' +
       '</div>' +
       dueHtml +
@@ -1138,8 +1195,7 @@
       '<pre class="contract-text-block" id="contract-text-block">' + escapeHtml(latest.text) + '</pre>' +
       '<div class="contract-actions-row">' + actionsHtml + '</div>' +
       renderSignatureSection(contract) +
-      renderPaymentSection(contract) +
-      renderReviewSection(contract);
+      (isOwner ? renderPaymentSection(contract) + renderReviewSection(contract) : '');
 
     contractsViewEl.innerHTML = html;
 
@@ -1186,8 +1242,7 @@
     }
 
     wireSignatureForm(contract);
-    wireReviewForms(contract);
-    wirePaymentSection(contract);
+    if (isOwner) { wireReviewForms(contract); wirePaymentSection(contract); }
   }
 
   // A record of whether this deal has been paid — there's no real

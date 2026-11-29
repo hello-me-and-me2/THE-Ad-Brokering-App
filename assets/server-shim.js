@@ -108,6 +108,8 @@
   catch (e) { try { Storage.prototype.getItem = api.getItem; Storage.prototype.setItem = api.setItem; Storage.prototype.removeItem = api.removeItem; } catch (e2) {} }
 
   window.__TBA_FEATURES = boot.features || {};
+  window.__TBA_MSG = boot.messages || null;
+  window.tbaServerMerge = function (vals) { Object.keys(vals).forEach(function (k) { if (Object.prototype.hasOwnProperty.call(pending, k)) return; if (vals[k] === null) delete store[k]; else store[k] = vals[k]; }); };
   window.__TBA_SERVER = { user: boot.user, admin: !!boot.admin };
   // For the sign-in / account pages: a small wrapper that adds the headers the server requires.
   window.tbaApi = function (path, body) { return post(path, body); };

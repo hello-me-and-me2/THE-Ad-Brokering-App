@@ -192,7 +192,7 @@ test('contracts and reports are only visible to the people involved (and admin)'
   const a = (await signup(env.base, 'ivy', { email: 'ivy@example.com' })).c;
   const b = (await signup(env.base, 'jack', { email: 'jack@example.com' })).c;
   const o = (await signup(env.base, 'kim', { email: 'kim@example.com' })).c;
-  await a.post('/api/kv', { ops: [{ k: 'tba_contracts', v: JSON.stringify([{ id: 'c1', from: 'ivy', to: 'jack', text: 'deal' }]) }] });
+  await a.post('/api/kv', { ops: [{ k: 'tba_contracts', v: JSON.stringify([{ id: 'c1', owner: 'ivy', participants: ['jack'], text: 'deal' }]) }] });
   assert.ok(JSON.parse((await b.get('/api/boot')).json.data.tba_contracts).length === 1);
   assert.equal((await o.get('/api/boot')).json.data.tba_contracts, '[]');
 });
