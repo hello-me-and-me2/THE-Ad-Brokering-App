@@ -11,6 +11,7 @@ const { createMailer } = require('./mailer');
 const { SEED_USERNAMES } = require('./seeds');
 const { createMessages } = require('./messages');
 const { createAdmin } = require('./admin');
+const { createNetwork } = require('./network');
 
 const STATIC_EXT = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.webp': 'image/webp', '.webmanifest': 'application/manifest+json' };
 const PUBLIC_DIRS = new Set(['assets']);
@@ -37,6 +38,8 @@ function createApp(overrides = {}) {
     try { const list = JSON.parse(r.value); return Array.isArray(list) && list.some((u) => String(u).toLowerCase() === String(other).toLowerCase()); } catch (e) { return false; }
   };
   const msgs = createMessages({ db, limiter, readGlobal: (k) => { const r = db.prepare('SELECT value FROM kv_global WHERE key = ?').get(k); if (!r) return null; try { return JSON.parse(r.value); } catch (e) { return null; } }, isBlocked });
+
+  const net = createNetwork({ db, limiter, isBlocked });
 
   // ---------- request helpers ----------
   function clientIp(req) {
@@ -141,11 +144,14 @@ function createApp(overrides = {}) {
   const accountPublic = (a, withEmail) => { const o = { username: a.username, role: a.role, joinedAt: a.created_at }; if (withEmail) { o.email = a.email; o.emailVerified = !!a.email_verified; } return o; };
   function readGlobal(key) { const r = db.prepare('SELECT value FROM kv_global WHERE key = ?').get(key); if (!r) return null; try { return JSON.parse(r.value); } catch (e) { return null; } }
 
+  function accountsValue(admin) {
+    const accounts = db.prepare('SELECT username, role, email, email_verified, created_at FROM accounts ORDER BY created_at').all();
+    return JSON.stringify(accounts.map((a) => accountPublic(a, admin)));
+  }
   function bootData(session, admin) {
     const data = {};
     const me = session && session.username;
-    const accounts = db.prepare('SELECT username, role, email, email_verified, created_at FROM accounts ORDER BY created_at').all();
-    data.tba_local_accounts = JSON.stringify(accounts.map((a) => accountPublic(a, admin)));
+    data.tba_local_accounts = accountsValue(admin);
     for (const r of db.prepare('SELECT username, key, value FROM kv_private').all()) {
       const base = policy.privateKeyFor(r.key, r.username);
       if (!base || policy.HIDDEN_BASES.has(base)) continue;
@@ -183,7 +189,7 @@ function createApp(overrides = {}) {
     return o;
   }
   function applyOps(session, admin, ops) {
-    const me = session && session.username; const values = {}; const rejected = [];
+    const me = session && session.username; const values = {}; const rejected = []; const alerts = [];
     if (!Array.isArray(ops) || ops.length > 200) throw Object.assign(new Error('bad-ops'), { status: 400 });
     tx(db, () => {
       for (const op of ops) {
@@ -197,6 +203,7 @@ function createApp(overrides = {}) {
           let parsed = null;
           if (val !== null) { try { parsed = JSON.parse(val); } catch (e) { rejected.push(key); continue; } if (parsed === null || typeof parsed !== 'object') { rejected.push(key); continue; } }
           if (key === 'tba_contracts' && parsed && !config.features.signing) parsed = parsed.map(draftOnly);
+          const prevCur = readGlobal(key); const prevLen = Array.isArray(prevCur) ? prevCur.length : 0;
           let next;
           if (rule.kind === 'list' && !admin) {
             const cur = readGlobal(key) || [];
@@ -207,6 +214,9 @@ function createApp(overrides = {}) {
             const text = JSON.stringify(next);
             if (Buffer.byteLength(text) > policy.MAX_GLOBAL_BYTES) { rejected.push(key); continue; }
             db.prepare('INSERT INTO kv_global (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, text);
+          }
+          if (!admin && (key === 'tba_support_requests' || key === 'tba_reports') && Array.isArray(next)) {
+            if (next.length > prevLen) alerts.push({ key, count: next.length - prevLen, who: me });
           }
           values[key] = canonicalGlobal(key, session, admin);
           continue;
@@ -224,7 +234,7 @@ function createApp(overrides = {}) {
           for (const a of db.prepare('SELECT username FROM accounts').all()) { const b = policy.privateKeyFor(key, a.username); if (b) { owner = a.username; base = b; break; } }
         }
         if (!owner) { rejected.push(key); continue; }
-        if (!admin && (policy.HIDDEN_BASES.has(base) || ['tba_email', 'tba_plan', 'tba_email_verified'].includes(base))) { rejected.push(key); values[key] = canonicalPrivate(owner, key); continue; }
+        if (!admin && (policy.HIDDEN_BASES.has(base) || ['tba_email', 'tba_plan', 'tba_email_verified', 'tba_network'].includes(base))) { rejected.push(key); values[key] = canonicalPrivate(owner, key); continue; }
         if (!admin && base === 'tba_verification_status' && val !== 'pending' && val !== null) { rejected.push(key); values[key] = canonicalPrivate(owner, key); continue; }
         if (val === null) { db.prepare('DELETE FROM kv_private WHERE username = ? AND key = ?').run(owner, key); continue; }
         const used = db.prepare('SELECT COALESCE(SUM(LENGTH(value)),0) AS n FROM kv_private WHERE username = ? AND key != ?').get(owner, key).n;
@@ -232,10 +242,15 @@ function createApp(overrides = {}) {
         db.prepare('INSERT INTO kv_private (username, key, value) VALUES (?,?,?) ON CONFLICT(username, key) DO UPDATE SET value = excluded.value').run(owner, key, val);
       }
     });
+    // Tell the people running the site when someone files a report or asks for help.
+    const to = config.operator.contactEmail || config.adminEmail;
+    if (to) alerts.forEach((al) => mailLater({ to, subject: (al.key === 'tba_reports' ? 'New report' : 'New support request') + ' — THE INTROductory', text: (al.count > 1 ? al.count + ' new items were' : 'A new item was') + ' filed by @' + al.who + '. Review it in Admin: ' + config.publicBaseUrl + '/admin-reports.html' }));
     return { values, rejected };
   }
   function canonicalPrivate(owner, key) { const r = db.prepare('SELECT value FROM kv_private WHERE username = ? AND key = ?').get(owner, key); return r ? r.value : null; }
   function canonicalGlobal(key, session, admin) {
+    if (key === 'tba_local_accounts') return accountsValue(admin);
+    if (policy.GLOBALS[key] && policy.GLOBALS[key].read === 'none') return null;
     const v = readGlobal(key); if (v === null) return null;
     const rule = policy.GLOBALS[key];
     if (!admin && rule.read === 'involved') return JSON.stringify((Array.isArray(v) ? v : []).filter((it) => policy.mentions(it, session.username)).map(policy.scrub));
@@ -274,6 +289,7 @@ function createApp(overrides = {}) {
 
   function deleteAccount(username) {
     const acct = { username };
+    net.purgeUser(username);
     tx(db, () => {
       db.prepare('DELETE FROM sessions WHERE username = ?').run(acct.username);
       db.prepare('DELETE FROM kv_private WHERE username = ?').run(acct.username);
@@ -296,6 +312,18 @@ function createApp(overrides = {}) {
   const admin = createAdmin({ db, config, msgs, readGlobal, issueToken, mailLater, deleteAccount, log });
   if (config.backupIntervalHours > 0) { const t = setInterval(() => { try { admin.createBackup(); } catch (e) { log(null, 'backup-failed', e.message); } }, config.backupIntervalHours * 3600000); t.unref(); }
 
+  // Housekeeping promised in the privacy policy: security records are kept 12 months; expired sessions and links are cleared.
+  function housekeeping() {
+    try {
+      db.prepare('DELETE FROM audit WHERE at < ?').run(new Date(Date.now() - 365 * 86400000).toISOString());
+      db.prepare('DELETE FROM tokens WHERE expires_at < ? OR used = 1').run(now() - 86400000);
+      db.prepare('DELETE FROM sessions WHERE (is_admin = 0 AND (created_at < ? OR last_seen < ?)) OR (is_admin = 1 AND created_at < ?)').run(now() - config.sessionTtlMs, now() - config.sessionIdleMs, now() - config.adminSessionTtlMs);
+      db.prepare('DELETE FROM esign_codes WHERE expires_at < ? AND verified_until < ?').run(now() - 86400000, now());
+    } catch (e) { /* never break the server over cleanup */ }
+  }
+  housekeeping();
+  { const t = setInterval(housekeeping, 6 * 3600000); t.unref(); }
+
   // ---------- API ----------
   async function api(req, res, url) {
     const ip = clientIp(req);
@@ -312,12 +340,14 @@ function createApp(overrides = {}) {
         const admin = getSession(req, true); const s = getSession(req, false);
         const adminMode = !!admin && /admin/.test(String(url.searchParams.get('scope') || ''));
         const sess = adminMode ? admin : s;
-        return sendJson(res, 200, { ok: true, features: config.features, user: !adminMode && s ? { username: s.user.username, role: s.user.role } : null, admin: adminMode, csrf: sess ? sess.csrf : null, data: sess ? bootData(adminMode ? { username: null } : s, adminMode) : {}, messages: !adminMode && s ? msgs.list(s.username, 0) : null });
+        return sendJson(res, 200, { ok: true, site: { operator: config.operator.name || null, contactEmail: config.operator.contactEmail || null, address: config.operator.address || null, law: config.operator.law || null }, features: config.features, user: !adminMode && s ? { username: s.user.username, role: s.user.role } : null, admin: adminMode, csrf: sess ? sess.csrf : null, data: sess ? bootData(adminMode ? { username: null } : s, adminMode) : {}, messages: !adminMode && s ? Object.assign(msgs.list(s.username, 0), { network: net.list(s.username) }) : null });
       }
       if (p === '/api/messages') {
         const s = requireUser(req, res); if (!s) return;
         const out = msgs.list(s.username, url.searchParams.get('since'));
         out.contracts = canonicalGlobal('tba_contracts', s, false);
+        out.network = net.list(s.username);
+        out.networkValue = canonicalPrivate(s.username, 'tba_network_' + s.username.toLowerCase());
         return sendJson(res, 200, Object.assign({ ok: true }, out));
       }
       if (p === '/api/health') return sendJson(res, 200, { ok: true });
@@ -332,6 +362,14 @@ function createApp(overrides = {}) {
         const rows = db.prepare('SELECT key, value FROM kv_private WHERE username = ?').all(s.username);
         const out = { account: { username: s.user.username, email: s.user.email, role: s.user.role, joinedAt: s.user.created_at }, data: {}, messages: msgs.list(s.username, 0).messages };
         rows.forEach((r) => { if (!policy.HIDDEN_BASES.has(policy.privateKeyFor(r.key, s.username))) out.data[r.key] = r.value; });
+        out.shared = {};
+        for (const [gk, rule] of Object.entries(policy.GLOBALS)) {
+          if (rule.kind !== 'list') continue;
+          const cur = readGlobal(gk); if (!Array.isArray(cur)) continue;
+          const mine = cur.filter((it) => policy.mentions(it, s.username)).map(policy.scrub);
+          if (mine.length) out.shared[gk] = mine;
+        }
+        out.connections = net.list(s.username);
         return sendJson(res, 200, out);
       }
       return fail(res, 404, 'not-found');
@@ -461,6 +499,14 @@ function createApp(overrides = {}) {
       else if (p === '/api/messages/respond') r = msgs.respond(s.username, to, body.accept === true);
       else r = msgs.send(s.username, to, body.message, (id) => { const l = readGlobal('tba_contracts'); return Array.isArray(l) && l.some((c) => c && c.id === id && typeof c.owner === 'string' && c.owner.toLowerCase() === s.username.toLowerCase() && Array.isArray(c.participants) && c.participants.some((x) => String(x).toLowerCase() === to.toLowerCase())); });
       return r.error ? fail(res, r.status, r.error) : sendJson(res, 200, Object.assign({ ok: true }, r));
+    }
+    if (p === '/api/network/request' || p === '/api/network/respond' || p === '/api/network/remove') {
+      const s = requireUser(req, res); if (!s) return;
+      const to = typeof body.to === 'string' && sec.validUsername(body.to) ? body.to : null;
+      if (!to) return fail(res, 400, 'bad-request');
+      const r = p.endsWith('request') ? net.request(s.username, to) : p.endsWith('respond') ? net.respond(s.username, to, body.accept === true) : net.remove(s.username, to);
+      if (r.error) return fail(res, r.status, r.error);
+      return sendJson(res, 200, Object.assign({ ok: true, networkValue: canonicalPrivate(s.username, 'tba_network_' + s.username.toLowerCase()) }, r));
     }
     if (p === '/api/logout') { endSession(req, false); clearCookie(res, cookieName); return sendJson(res, 200, { ok: true }); }
 

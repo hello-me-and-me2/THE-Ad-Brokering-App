@@ -813,6 +813,7 @@ var TBA_AUTO_REPLIES = [
 // API. Without it, the four seeded demo threads below are used as before.
 var TBA_REAL_MSG = !!(window.__TBA_SERVER && window.__TBA_MSG);
 var tbaMsgState = { convos: [], messages: {}, last: 0 };
+var tbaNetState = [];
 function tbaMsgApi(path, body) { return window.tbaApi(path, body); }
 
 function tbaMsgIngest(payload) {
@@ -832,6 +833,15 @@ function tbaMsgIngest(payload) {
     list.push(Object.assign({ id: m.id, from: m.mine ? 'me' : 'them', createdAt: new Date(m.at).toISOString() }, m.body));
     changed = true;
   });
+  if (payload.network) {
+    var before = JSON.stringify(tbaNetState);
+    tbaNetState = payload.network;
+    if (JSON.stringify(tbaNetState) !== before) { changed = true; window.dispatchEvent(new CustomEvent('tba-network')); }
+  }
+  if (Object.prototype.hasOwnProperty.call(payload, 'networkValue') && window.tbaServerMerge) {
+    var me0 = (localStorage.getItem('tba_username') || '').toLowerCase();
+    var o = {}; o['tba_network_' + me0] = payload.networkValue; window.tbaServerMerge(o);
+  }
   if (payload.last > tbaMsgState.last) tbaMsgState.last = payload.last;
   if (payload.contracts && window.tbaServerMerge) window.tbaServerMerge({ tba_contracts: payload.contracts });
   return changed;
@@ -3391,6 +3401,7 @@ function tbaIsInMyNetwork(username) {
 }
 
 function tbaAddToMyNetwork(username) {
+  if (TBA_REAL_MSG) return; // connections are made by both sides agreeing, through the server
   var network = tbaGetMyNetwork();
   if (network.indexOf(username) === -1) {
     network.push(username);
@@ -3398,7 +3409,24 @@ function tbaAddToMyNetwork(username) {
   }
 }
 
+function tbaNetCall(path, username, then) {
+  return window.tbaApi(path, { to: username, accept: true }).then(function (r) {
+    if (r.json && Object.prototype.hasOwnProperty.call(r.json, 'networkValue')) tbaMsgIngest({ networkValue: r.json.networkValue });
+    tbaMsgPoll();
+    if (then) then(r);
+    window.dispatchEvent(new CustomEvent('tba-network'));
+    return r;
+  });
+}
+
 function tbaRemoveFromMyNetwork(username) {
+  if (TBA_REAL_MSG) {
+    var meR = (localStorage.getItem('tba_username') || '').toLowerCase();
+    var cur = tbaGetMyNetwork().filter(function (u) { return u.toLowerCase() !== username.toLowerCase(); });
+    window.tbaServerMerge && window.tbaServerMerge((function () { var o = {}; o['tba_network_' + meR] = cur.length ? JSON.stringify(cur) : null; return o; })());
+    tbaNetCall('/api/network/remove', username);
+    return;
+  }
   var lower = username.toLowerCase();
   var network = tbaGetMyNetwork().filter(function (u) { return u.toLowerCase() !== lower; });
   localStorage.setItem(tbaAccountKey('tba_network'), JSON.stringify(network));
@@ -3419,6 +3447,12 @@ function tbaGetNetworkRequestDecisions() {
 function tbaGetIncomingNetworkRequests() {
   var myUsername = localStorage.getItem('tba_username');
   if (!myUsername) return [];
+  if (TBA_REAL_MSG) {
+    return tbaNetState.filter(function (c) { return c.state === 'pending' && c.requester.toLowerCase() !== myUsername.toLowerCase(); }).map(function (c) {
+      var u = tbaGetUserByUsername(c.with);
+      return { username: c.with, name: u ? u.name : c.with, role: u ? u.role : 'influencer', avatar: u ? u.avatar : '' };
+    });
+  }
 
   var decisions = tbaGetNetworkRequestDecisions();
   if (decisions.jordanblake || tbaIsInMyNetwork('jordanblake')) return [];
@@ -3433,6 +3467,14 @@ function tbaGetIncomingNetworkRequests() {
 }
 
 function tbaDecideNetworkRequest(username, decision) {
+  if (TBA_REAL_MSG) {
+    tbaNetState = tbaNetState.filter(function (c) { return c.with.toLowerCase() !== username.toLowerCase(); });
+    window.tbaApi('/api/network/respond', { to: username, accept: decision === 'accepted' }).then(function (r) {
+      if (r.json && Object.prototype.hasOwnProperty.call(r.json, 'networkValue')) tbaMsgIngest({ networkValue: r.json.networkValue });
+      tbaMsgPoll(); window.dispatchEvent(new CustomEvent('tba-network'));
+    });
+    return;
+  }
   var decisions = tbaGetNetworkRequestDecisions();
   decisions[username.toLowerCase()] = decision;
   localStorage.setItem(tbaAccountKey('tba_network_request_decisions'), JSON.stringify(decisions));
@@ -3445,6 +3487,7 @@ function tbaDecideNetworkRequest(username, decision) {
 // sending one adds them to your network immediately instead of
 // leaving it stuck pending forever.
 function tbaGetSentNetworkRequests() {
+  if (TBA_REAL_MSG) { var meS = (localStorage.getItem('tba_username') || '').toLowerCase(); return tbaNetState.filter(function (c) { return c.state === 'pending' && c.requester.toLowerCase() === meS; }).map(function (c) { return c.with; }); }
   try {
     return JSON.parse(localStorage.getItem(tbaAccountKey('tba_sent_network_requests')) || '[]');
   } catch (e) {
@@ -3453,6 +3496,18 @@ function tbaGetSentNetworkRequests() {
 }
 
 function tbaSendNetworkRequest(username) {
+  if (TBA_REAL_MSG) {
+    var meQ = localStorage.getItem('tba_username');
+    if (!tbaNetState.some(function (c) { return c.with.toLowerCase() === username.toLowerCase(); })) tbaNetState.push({ with: username, state: 'pending', requester: meQ });
+    window.tbaApi('/api/network/request', { to: username }).then(function (r) {
+      if (r.status !== 200) {
+        tbaNetState = tbaNetState.filter(function (c) { return c.with.toLowerCase() !== username.toLowerCase(); });
+        tbaShowToast(r.status === 404 ? 'That profile can\'t receive connection requests.' : r.status === 429 ? 'Too many requests — try again later.' : 'That person isn\'t available.', 'error');
+      } else if (r.json && Object.prototype.hasOwnProperty.call(r.json, 'networkValue')) tbaMsgIngest({ networkValue: r.json.networkValue });
+      tbaMsgPoll(); window.dispatchEvent(new CustomEvent('tba-network'));
+    });
+    return;
+  }
   var sent = tbaGetSentNetworkRequests();
   if (sent.indexOf(username) === -1) {
     sent.push(username);
@@ -4282,12 +4337,13 @@ function tbaShowTermsGate() {
     '<p class="tba-terms-sub">A few things to know about THE INTROductory before you use it.</p>' +
     '<ul>' +
     '<li><b>Not legal advice.</b> Nothing here — including AI-drafted contracts — is legal advice, and using this app creates no attorney-client relationship.</li>' +
-    '<li><b>Contracts aren\'t guaranteed enforceable.</b> Agreements drafted or signed here are a demonstration, not a substitute for one prepared or reviewed by a lawyer.</li>' +
-    '<li><b>Signatures here are simulated.</b> The signing flow does not meet the requirements of the ESIGN Act, UETA, or similar laws, and does not make a contract legally binding.</li>' +
-    '<li><b>It\'s a local demo.</b> Everything you enter stays in your browser\'s local storage — nothing is sent to a server.</li>' +
+    '<li><b>Contracts here are drafts.</b> They can\'t be signed in this app and aren\'t legally binding. Have a lawyer review anything before you rely on it.</li>' +
+    (window.__TBA_SERVER
+      ? '<li><b>Your data is stored on our servers.</b> Your messages are visible only to you and the person you\'re talking to. See the Privacy Policy for what we keep and how to delete it.</li>'
+      : '<li><b>It\'s a local demo.</b> Everything you enter stays in your browser\'s local storage — nothing is sent to a server.</li>') +
     '</ul>' +
     '<p class="tba-terms-link">Full details: <a href="terms.html" target="_blank" rel="noopener">Terms of Service</a> &middot; <a href="privacy.html" target="_blank" rel="noopener">Privacy Policy</a></p>' +
-    '<label class="tba-terms-check"><input type="checkbox" id="tba-terms-checkbox"> I have read and agree to the Terms of Service, Privacy Policy, and the notices above — including that this app does not provide legal advice and that nothing signed here is a guaranteed legally binding contract.</label>' +
+    '<label class="tba-terms-check"><input type="checkbox" id="tba-terms-checkbox"> I have read and agree to the Terms of Service, Privacy Policy, and the notices above — including that this app does not provide legal advice and that nothing drafted here is a guaranteed legally binding contract.</label>' +
     '<button type="button" class="tba-terms-btn" id="tba-terms-accept-btn" disabled>I Agree &amp; Continue</button>' +
     '</div>';
   document.body.appendChild(overlay);
@@ -4642,3 +4698,15 @@ document.addEventListener('animationend', function (e) {
     e.target.style.animation = 'none';
   }
 }, true);
+
+
+// Server mode: swap copy that only makes sense for the standalone demo, and
+// drop the built-in demo people, posts and history so a live site only ever
+// shows real accounts and real activity.
+if (window.__TBA_SERVER) {
+  [TBA_SEED_USERS, TBA_SEED_VERIFICATION_REQUESTS, TBA_VERIFIED_SEED_USERNAMES, TBA_SEED_OUTREACH, TBA_SEED_BRIEFS, TBA_MY_THREADS_SEED].forEach(function (a) { a.length = 0; });
+  [TBA_DEAL_THREADS, TBA_SEED_NETWORK_CONNECTIONS].forEach(function (o) { Object.keys(o).forEach(function (k) { delete o[k]; }); });
+  document.addEventListener('DOMContentLoaded', function () {
+    document.querySelectorAll('[data-server-text]').forEach(function (el) { el.textContent = el.getAttribute('data-server-text'); });
+  });
+}

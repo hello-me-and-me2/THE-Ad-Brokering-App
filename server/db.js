@@ -73,6 +73,16 @@ function openDb(config) {
       created_at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS messages_pair ON messages(pair, id);
+    CREATE TABLE IF NOT EXISTS net (
+      pair TEXT PRIMARY KEY,
+      a TEXT NOT NULL COLLATE NOCASE,
+      b TEXT NOT NULL COLLATE NOCASE,
+      state TEXT NOT NULL CHECK (state IN ('pending','connected','declined')),
+      requester TEXT NOT NULL COLLATE NOCASE,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS net_a ON net(a);
+    CREATE INDEX IF NOT EXISTS net_b ON net(b);
     CREATE TABLE IF NOT EXISTS audit (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       at TEXT NOT NULL,

@@ -38,6 +38,8 @@ function loadConfig(overrides = {}) {
     backupKeep: Number(pick('backupKeep', 'BACKUP_KEEP', 14)),
     backupIntervalHours: Number(pick('backupIntervalHours', 'BACKUP_INTERVAL_HOURS', 6)),
     scrypt: { N: Number(pick('scryptN', 'SCRYPT_N', 65536)), r: 8, p: 1 },
+    // Shown on the Terms, Privacy Policy and footer; support and report alerts go to contactEmail.
+    operator: { name: String(pick('operatorName', 'OPERATOR_NAME', '')), contactEmail: String(pick('contactEmail', 'CONTACT_EMAIL', '')), address: String(pick('operatorAddress', 'OPERATOR_ADDRESS', '')), law: String(pick('governingLaw', 'GOVERNING_LAW', '')) },
     plan: { name: 'Standard', monthlyPrice: 0 },
     // Contract signing is OFF in the live site. The earlier version that had it is kept in git (tag archive/with-signing).
     features: { signing: String(pick('featureSigning', 'FEATURE_SIGNING', 'false')) === 'true' },
@@ -60,6 +62,8 @@ function loadConfig(overrides = {}) {
     if (!secure) problems.push('PUBLIC_BASE_URL must be an https:// address in production');
     if (!cfg.adminEmail) problems.push('ADMIN_EMAIL is required');
     if (!cfg.adminPasswordHash) problems.push('ADMIN_PASSWORD_HASH is required (generate one with: node server/hash-password.js)');
+    if (!cfg.operator.name) problems.push('OPERATOR_NAME is required (your legal or business name, shown in the Terms and Privacy Policy)');
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cfg.operator.contactEmail)) problems.push('CONTACT_EMAIL is required (shown in the Terms and Privacy Policy; support alerts go here)');
     if (cfg.adminPassword) problems.push('ADMIN_PASSWORD (plain text) must not be used in production — use ADMIN_PASSWORD_HASH');
     if (!cfg.mail.provider || cfg.mail.provider === 'memory' || cfg.mail.provider === 'file') problems.push('MAIL_PROVIDER must be a real provider (e.g. resend) in production');
     if (cfg.mail.provider === 'resend' && !cfg.mail.apiKey) problems.push('MAIL_API_KEY is required for the resend provider');

@@ -4,9 +4,9 @@
 
 // Per-account keys are stored as "<base>_<username>".
 // Readable by every signed-in user (shown on public profiles / directory).
-const PUBLIC_BASES = new Set(['bio', 'links', 'profile_pic', 'niche', 'followers', 'mediakit', 'brand', 'videos', 'open_to_work', 'champion', 'verification_status', 'verification_reason', 'plan', 'egg_keeper_best'].map((b) => 'tba_' + b));
+const PUBLIC_BASES = new Set(['bio', 'links', 'profile_pic', 'niche', 'followers', 'mediakit', 'brand', 'videos', 'open_to_work', 'champion', 'verification_status', 'verification_reason', 'plan', 'egg_keeper_best', 'network'].map((b) => 'tba_' + b));
 // Server-owned: the owner can read them, but never write them directly.
-const SERVER_OWNED_BASES = new Set(['tba_email', 'tba_password_hash', 'tba_plan', 'tba_verification_status', 'tba_verification_reason', 'tba_verification_submitted_at', 'tba_champion'].map((b) => b));
+const SERVER_OWNED_BASES = new Set(['tba_network', 'tba_email', 'tba_password_hash', 'tba_plan', 'tba_verification_status', 'tba_verification_reason', 'tba_verification_submitted_at', 'tba_champion'].map((b) => b));
 // Never sent to the browser at all.
 const HIDDEN_BASES = new Set(['tba_password_hash']);
 const PRIVATE_BASE_RE = /^tba_[a-z0-9_]{1,60}$/;
