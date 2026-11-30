@@ -2564,33 +2564,78 @@ function tbaPostAnnouncementAsync(image, alt, audience) {
 // 1600px on its longest side and re-encoded as JPEG, so it stays small and can't be
 // anything other than a plain image.
 function tbaPrepareAnnouncementImage(file) {
-  return new Promise(function (resolve, reject) {
-    if (!file) return reject(new Error('type'));
-    if (file.size > 25 * 1024 * 1024) return reject(new Error('size'));
-    var reader = new FileReader();
-    reader.onerror = function () { reject(new Error('read')); };
-    reader.onload = function () {
-      var img = new Image();
-      img.onerror = function () { reject(new Error('type')); };
-      img.onload = function () {
-        try {
-          var scale = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
-          var w = Math.max(1, Math.round(img.naturalWidth * scale)), h = Math.max(1, Math.round(img.naturalHeight * scale));
-          var c = document.createElement('canvas'); c.width = w; c.height = h;
-          var ctx = c.getContext('2d'); ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, w, h); ctx.drawImage(img, 0, 0, w, h);
-          var q = 0.88, out = c.toDataURL('image/jpeg', q);
-          while (out.length > 1400000 && q > 0.35) { q -= 0.1; out = c.toDataURL('image/jpeg', q); }
-          if (out.length > 1600000) { // still huge: shrink the picture itself
-            var s2 = 0.7; c.width = Math.round(w * s2); c.height = Math.round(h * s2);
-            ctx = c.getContext('2d'); ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, c.width, c.height); ctx.drawImage(img, 0, 0, c.width, c.height);
-            out = c.toDataURL('image/jpeg', 0.7);
-          }
-          out.length > 1600000 ? reject(new Error('size')) : resolve(out);
-        } catch (e) { reject(new Error('type')); }
-      };
-      img.src = reader.result; // read as a data: URL (not a blob: URL) so it works inside locked-down preview frames too
-    };
-    reader.readAsDataURL(file);
+  var info = file ? (file.name + ', ' + (file.type || 'unknown type') + ', ' + Math.round(file.size / 1024) + ' KB') : 'no file';
+  function fail(kind, step, err) { var e = new Error(kind); e.detail = info + ' — stopped at: ' + step + (err ? ' (' + (err.name || err) + ')' : ''); return e; }
+
+  // 1. Read the file's bytes (FileReader first, arrayBuffer as a backup).
+  function readDataUrl() {
+    return new Promise(function (resolve, reject) {
+      try {
+        var r = new FileReader();
+        r.onload = function () { resolve(String(r.result)); };
+        r.onerror = function () { reject(r.error || new Error('read')); };
+        r.readAsDataURL(file);
+      } catch (e) { reject(e); }
+    }).catch(function (e1) {
+      if (!file.arrayBuffer) throw e1;
+      return file.arrayBuffer().then(function (buf) {
+        var bytes = new Uint8Array(buf), bin = '';
+        for (var i = 0; i < bytes.length; i += 32768) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 32768));
+        return 'data:application/octet-stream;base64,' + btoa(bin);
+      });
+    });
+  }
+  // 2. Work out what it really is from its first bytes, not from the file name or reported type.
+  function sniff(b64) {
+    var head = atob(b64.slice(0, 48));
+    if (head.indexOf('\x89PNG') === 0) return 'image/png';
+    if (head.charCodeAt(0) === 0xFF && head.charCodeAt(1) === 0xD8) return 'image/jpeg';
+    if (head.indexOf('GIF8') === 0) return 'image/gif';
+    if (head.indexOf('RIFF') === 0 && head.substr(8, 4) === 'WEBP') return 'image/webp';
+    return null;
+  }
+  // 3. Try to open it as a picture (to shrink it); give up quietly after a few seconds.
+  function decode(url) {
+    // createImageBitmap reads the file directly, so it still works on pages that block data: pictures.
+    var viaBitmap = (window.createImageBitmap && file) ? window.createImageBitmap(file).catch(function () { return null; }) : Promise.resolve(null);
+    return viaBitmap.then(function (bmp) { return bmp || decodeWithImage(url); });
+  }
+  function decodeWithImage(url) {
+    return new Promise(function (resolve) {
+      var img = new Image(), done = false;
+      var t = setTimeout(function () { if (!done) { done = true; resolve(null); } }, 8000);
+      img.onload = function () { if (!done) { done = true; clearTimeout(t); resolve(img); } };
+      img.onerror = function () { if (!done) { done = true; clearTimeout(t); resolve(null); } };
+      img.src = url;
+    });
+  }
+  function shrink(img) {
+    var iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+    var scale = Math.min(1, 1600 / Math.max(iw, ih));
+    var w = Math.max(1, Math.round(iw * scale)), h = Math.max(1, Math.round(ih * scale));
+    var c = document.createElement('canvas'); c.width = w; c.height = h;
+    var ctx = c.getContext('2d'); ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, w, h); ctx.drawImage(img, 0, 0, w, h);
+    var q = 0.88, out = c.toDataURL('image/jpeg', q);
+    while (out.length > 1400000 && q > 0.35) { q -= 0.1; out = c.toDataURL('image/jpeg', q); }
+    if (out.length > 1600000) { c.width = Math.round(w * 0.7); c.height = Math.round(h * 0.7); ctx = c.getContext('2d'); ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, c.width, c.height); ctx.drawImage(img, 0, 0, c.width, c.height); out = c.toDataURL('image/jpeg', 0.7); }
+    return out;
+  }
+
+  if (!file) return Promise.reject(fail('type', 'no file chosen'));
+  if (file.size > 40 * 1024 * 1024) return Promise.reject(fail('size', 'file over 40 MB'));
+  return readDataUrl().catch(function (e) { throw fail('read', 'reading the file', e); }).then(function (url) {
+    var b64 = url.slice(url.indexOf(',') + 1);
+    var mime = null; try { mime = sniff(b64); } catch (e) { mime = null; }
+    var raw = mime ? 'data:' + mime + ';base64,' + b64 : null;
+    var small = raw && raw.length <= 700000;
+    return decode(raw || url).then(function (img) {
+      if (img && !small) {
+        try { var out = shrink(img); if (out.length <= 1600000) return out; } catch (e) { /* fall through to the raw file if it fits */ }
+      }
+      if (raw && raw.length <= 1500000) return raw;               // already small enough: use it exactly as it is
+      if (img) { try { var out2 = shrink(img); if (out2.length <= 1600000) return out2; } catch (e2) { throw fail('size', 'shrinking the picture', e2); } }
+      throw fail(raw ? 'size' : 'type', raw ? 'file is large and this browser could not shrink it' : 'the file is not a PNG, JPG, GIF or WebP picture (HEIC photos need converting)');
+    });
   });
 }
 

@@ -52,7 +52,7 @@
     <h2>New announcement</h2>
     <p class="announce-help">Upload one image. The next time each person opens their Home page, it covers the whole screen until they close it. Wide or tall, any picture works; it is shown whole, never cropped. Put your words inside the image.</p>
     <form id="announce-form" class="announce-form" novalidate>
-      <label class="announce-file">Image (or drag one onto this box)
+      <label class="announce-file">Image (choose a file, drag one onto this box, or paste a copied picture)
         <input type="file" id="announce-file" accept="image/*">
       </label>
       <p class="announce-status" id="announce-status" role="status" aria-live="polite"></p>
@@ -119,10 +119,15 @@
       statusEl.textContent = 'Image ready (' + Math.round(data.length * 0.75 / 1024) + ' KB).';
     }).catch(function (e) {
       statusEl.textContent = '';
-      showErr(e && e.message === 'size' ? 'That file is too large to use. Try a smaller picture.' : 'That file can\'t be read as a picture. Try a PNG or JPG (iPhone HEIC photos may need converting first).');
+      showErr((e && e.message === 'size' ? 'That file is too large to use. Try a smaller picture.' : e && e.message === 'read' ? 'Your browser wouldn\'t let the page read that file.' : 'That file can\'t be used as a picture. Try a PNG or JPG (iPhone HEIC photos need converting first).') + (e && e.detail ? '  [' + e.detail + ']' : ''));
     }).then(function () { preparing = false; postBtn.disabled = false; });
   }
   document.getElementById('announce-file').addEventListener('change', function () { handleFile(this.files && this.files[0]); });
+  // Pasting a copied picture (Ctrl/Cmd+V) works too.
+  document.addEventListener('paste', function (e) {
+    var items = e.clipboardData && e.clipboardData.files;
+    if (items && items.length && /^image\//.test(items[0].type)) { e.preventDefault(); handleFile(items[0]); }
+  });
   var form = document.getElementById('announce-form');
   ['dragover', 'dragenter'].forEach(function (ev) { form.addEventListener(ev, function (e) { e.preventDefault(); form.classList.add('dragging'); }); });
   ['dragleave', 'drop'].forEach(function (ev) { form.addEventListener(ev, function () { form.classList.remove('dragging'); }); });
