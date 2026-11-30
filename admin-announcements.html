@@ -52,9 +52,34 @@
     <h2>New announcement</h2>
     <p class="announce-help">Upload one image. The next time each person opens their Home page, it covers the whole screen until they close it. Wide or tall, any picture works; it is shown whole, never cropped. Put your words inside the image.</p>
     <form id="announce-form" class="announce-form" novalidate>
-      <label class="announce-file">Image (choose a file, drag one onto this box, or paste a copied picture)
-        <input type="file" id="announce-file" accept="image/*">
-      </label>
+      <div class="announce-file">
+        <span>Image</span>
+        <div class="announce-pick-row">
+          <button type="button" class="admin-btn announce-browse" id="announce-browse">Choose a picture&hellip;</button>
+          <input type="file" id="announce-file" accept="image/*">
+        </div>
+        <p class="announce-help" style="margin:4px 0 0;">Can&rsquo;t get the file picker to open? Some preview windows block it. Instead you can <b>drag a picture onto this box</b>, <b>paste a copied picture</b> (Ctrl/Cmd+V), <b>open this page in its own browser tab</b>, or <b>make one from text</b> below.</p>
+      </div>
+      <details class="announce-maker" id="announce-maker">
+        <summary>Make an image from text instead</summary>
+        <div class="announce-maker-body">
+          <label class="announce-file">Headline
+            <input type="text" id="mk-head" maxlength="80" placeholder="e.g. Summer sale starts Friday" autocomplete="off">
+          </label>
+          <label class="announce-file">Smaller line (optional)
+            <input type="text" id="mk-sub" maxlength="140" placeholder="e.g. 20% off for every creator" autocomplete="off">
+          </label>
+          <label class="announce-file">Colours
+            <select id="mk-theme">
+              <option value="terracotta">Terracotta</option>
+              <option value="midnight">Midnight</option>
+              <option value="forest">Forest</option>
+              <option value="plum">Plum</option>
+            </select>
+          </label>
+          <button type="button" class="admin-btn" id="mk-make">Use this image</button>
+        </div>
+      </details>
       <p class="announce-status" id="announce-status" role="status" aria-live="polite"></p>
       <div class="announce-preview" id="announce-preview" hidden><img id="announce-preview-img" alt="Preview of the announcement image"></div>
       <label class="announce-file">Short description for screen readers (optional)
@@ -122,6 +147,44 @@
       showErr((e && e.message === 'size' ? 'That file is too large to use. Try a smaller picture.' : e && e.message === 'read' ? 'Your browser wouldn\'t let the page read that file.' : 'That file can\'t be used as a picture. Try a PNG or JPG (iPhone HEIC photos need converting first).') + (e && e.detail ? '  [' + e.detail + ']' : ''));
     }).then(function () { preparing = false; postBtn.disabled = false; });
   }
+  // A visible button that opens the picker; tries the modern picker first, then the plain one.
+  document.getElementById('announce-browse').addEventListener('click', function () {
+    if (window.showOpenFilePicker) {
+      window.showOpenFilePicker({ multiple: false, types: [{ description: 'Pictures', accept: { 'image/*': ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.heic'] } }] })
+        .then(function (hs) { return hs[0].getFile(); })
+        .then(handleFile)
+        .catch(function (e) { if (e && e.name === 'AbortError') return; document.getElementById('announce-file').click(); });
+      return;
+    }
+    document.getElementById('announce-file').click();
+  });
+
+  // Build a 16:9 picture from words, for when no file can be chosen (or you just want a quick one).
+  var THEMES = { terracotta: ['#c1652c', '#2a1a12'], midnight: ['#2b3a67', '#0b1020'], forest: ['#2f7d55', '#0d241a'], plum: ['#8a3d7c', '#26102a'] };
+  function wrap(ctx, text, maxW) {
+    var words = String(text).split(/\s+/), lines = [], cur = '';
+    words.forEach(function (w) { var t = cur ? cur + ' ' + w : w; if (ctx.measureText(t).width > maxW && cur) { lines.push(cur); cur = w; } else cur = t; });
+    if (cur) lines.push(cur);
+    return lines;
+  }
+  document.getElementById('mk-make').addEventListener('click', function () {
+    var head = document.getElementById('mk-head').value.trim(), sub = document.getElementById('mk-sub').value.trim();
+    if (!head) { showErr('Type a headline first.'); return; }
+    var t = THEMES[document.getElementById('mk-theme').value] || THEMES.terracotta;
+    var c = document.createElement('canvas'); c.width = 1600; c.height = 900; var x = c.getContext('2d');
+    var g = x.createLinearGradient(0, 0, 0, 900); g.addColorStop(0, t[0]); g.addColorStop(1, t[1]); x.fillStyle = g; x.fillRect(0, 0, 1600, 900);
+    x.fillStyle = '#ffffff'; x.textAlign = 'center'; x.textBaseline = 'alphabetic';
+    var size = 130, lines;
+    do { x.font = '800 ' + size + 'px Inter, system-ui, sans-serif'; lines = wrap(x, head, 1360); size -= 6; } while ((lines.length > 3 || lines.some(function (l) { return x.measureText(l).width > 1360; })) && size > 48);
+    var lh = size * 1.18 + 6, subSize = 52, total = lines.length * lh + (sub ? subSize * 1.8 : 0), y = 450 - total / 2 + size;
+    lines.forEach(function (l, i) { x.fillText(l, 800, y + i * lh); });
+    if (sub) { x.globalAlpha = 0.9; x.font = '500 ' + subSize + 'px Inter, system-ui, sans-serif'; wrap(x, sub, 1360).slice(0, 2).forEach(function (l, i) { x.fillText(l, 800, y + lines.length * lh + 20 + i * subSize * 1.3); }); x.globalAlpha = 1; }
+    chosenImage = c.toDataURL('image/jpeg', 0.9); showErr('');
+    document.getElementById('announce-preview-img').src = chosenImage; document.getElementById('announce-preview').hidden = false;
+    statusEl.textContent = 'Image ready (' + Math.round(chosenImage.length * 0.75 / 1024) + ' KB).';
+    if (!document.getElementById('announce-alt').value) document.getElementById('announce-alt').value = head;
+  });
+
   document.getElementById('announce-file').addEventListener('change', function () { handleFile(this.files && this.files[0]); });
   // Pasting a copied picture (Ctrl/Cmd+V) works too.
   document.addEventListener('paste', function (e) {
