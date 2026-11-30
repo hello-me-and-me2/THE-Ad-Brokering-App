@@ -45,14 +45,20 @@
 
   <div class="admin-page-head">
     <h1>Announcements</h1>
-    <p>Post a message for everyone, just businesses, or just creators. It shows on their dashboard and in their notifications.</p>
+    <p>Post an image for everyone, just businesses, or just creators. It covers their whole screen the next time they open Home.</p>
   </div>
 
   <div class="panel">
     <h2>New announcement</h2>
+    <p class="announce-help">Upload one image. The next time each person opens their Home page, it covers the whole screen until they close it. Wide or tall, any picture works; it is shown whole, never cropped. Put your words inside the image.</p>
     <form id="announce-form" class="announce-form" novalidate>
-      <input type="text" id="announce-title" maxlength="80" placeholder="Title" autocomplete="off">
-      <textarea id="announce-body" maxlength="600" placeholder="What do you want everyone to know?"></textarea>
+      <label class="announce-file">Image (PNG, JPG, WebP or GIF)
+        <input type="file" id="announce-file" accept="image/png,image/jpeg,image/webp,image/gif">
+      </label>
+      <div class="announce-preview" id="announce-preview" hidden><img id="announce-preview-img" alt="Preview of the announcement image"></div>
+      <label class="announce-file">Short description for screen readers (optional)
+        <input type="text" id="announce-alt" maxlength="120" placeholder="e.g. Summer sale starts Friday" autocomplete="off">
+      </label>
       <div class="announce-row">
         <label>Send to
           <select id="announce-audience"></select>
@@ -92,20 +98,34 @@
     audienceSelect.appendChild(opt);
   });
 
-  var ERRORS = { 'no-title': 'Give it a title.', 'no-body': 'Write a message.', 'bad-audience': 'Pick who it\'s for.' };
+  var ERRORS = { 'no-image': 'Choose an image first.', 'too-big': 'That image is too large even after shrinking. Try a smaller one.', 'bad-audience': 'Pick who it\'s for.' };
+  var chosenImage = null;
+  var errEl = document.getElementById('announce-error');
+  function showErr(t) { errEl.textContent = t; errEl.hidden = !t; }
+
+  document.getElementById('announce-file').addEventListener('change', function () {
+    var f = this.files && this.files[0];
+    chosenImage = null; showErr('');
+    document.getElementById('announce-preview').hidden = true;
+    if (!f) return;
+    tbaPrepareAnnouncementImage(f).then(function (data) {
+      chosenImage = data;
+      document.getElementById('announce-preview-img').src = data;
+      document.getElementById('announce-preview').hidden = false;
+    }).catch(function (e) {
+      showErr(e && e.message === 'size' ? 'That file is too large (12 MB max).' : 'That file isn\'t a usable image. Use PNG, JPG, WebP or GIF.');
+    });
+  });
 
   document.getElementById('announce-form').addEventListener('submit', function (e) {
     e.preventDefault();
-    var r = tbaPostAnnouncement(document.getElementById('announce-title').value, document.getElementById('announce-body').value, audienceSelect.value);
-    var err = document.getElementById('announce-error');
-    if (!r.ok) {
-      err.textContent = ERRORS[r.error] || 'Something went wrong.';
-      err.hidden = false;
-      return;
-    }
-    err.hidden = true;
-    document.getElementById('announce-title').value = '';
-    document.getElementById('announce-body').value = '';
+    var r = tbaPostAnnouncement(chosenImage, document.getElementById('announce-alt').value, audienceSelect.value);
+    if (!r.ok) { showErr(ERRORS[r.error] || 'Something went wrong.'); return; }
+    showErr('');
+    chosenImage = null;
+    document.getElementById('announce-file').value = '';
+    document.getElementById('announce-alt').value = '';
+    document.getElementById('announce-preview').hidden = true;
     tbaShowToast('Announcement posted', 'success');
     renderList();
   });
@@ -120,10 +140,10 @@
     }
     list.innerHTML = items.map(function (a) {
       return '<div class="verify-request-card">' +
+        '<div class="announce-thumb">' + (a.image ? '<img src="' + a.image + '" alt="' + escapeHtml(a.alt || 'Announcement image') + '">' : '<span class="announce-old">Old text announcement (no longer shown)</span>') + '</div>' +
         '<div class="verify-request-info">' +
-        '<div class="verify-request-name">' + escapeHtml(a.title) + '</div>' +
-        '<div class="verify-request-meta">To ' + escapeHtml(TBA_ANNOUNCEMENT_AUDIENCES[a.audience]) + ' · ' + new Date(a.createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) + '</div>' +
-        '<div class="verify-reason">' + escapeHtml(a.body) + '</div>' +
+        '<div class="verify-request-meta">To ' + escapeHtml(TBA_ANNOUNCEMENT_AUDIENCES[a.audience] || a.audience) + ' · ' + new Date(a.createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) + '</div>' +
+        (a.alt ? '<div class="verify-reason">' + escapeHtml(a.alt) + '</div>' : '') +
         '</div>' +
         '<div class="verify-actions"><button type="button" class="btn-deny" data-delete="' + escapeHtml(a.id) + '">Delete</button></div>' +
         '</div>';

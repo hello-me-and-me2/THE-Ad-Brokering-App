@@ -248,8 +248,7 @@
     document.getElementById('announce-panel').hidden = unread.length === 0;
     document.getElementById('announce-items').innerHTML = unread.slice(0, 3).map(function (a) {
       return '<div class="announce-item">' +
-        '<div class="announce-item-text"><strong>' + escapeHtmlForActivity(a.title) + '</strong>' +
-        '<p>' + escapeHtmlForActivity(a.body).replace(/\n/g, '<br>') + '</p>' +
+        '<div class="announce-item-text"><img class="announce-item-img" src="' + a.image + '" alt="' + escapeHtmlForActivity(a.alt || 'Announcement from the team') + '">' +
         '<span>' + tbaFormatDateLong(a.createdAt) + '</span></div>' +
         '<button type="button" class="announce-dismiss" data-dismiss="' + a.id + '" aria-label="Dismiss announcement">Dismiss</button>' +
         '</div>';
@@ -261,6 +260,8 @@
       });
     });
   }
+  // New announcements cover the whole screen the first time you open Home after they're posted.
+  tbaShowAnnouncementOverlay(tbaGetUnreadAnnouncements().slice().reverse(), renderAnnouncements);
   renderAnnouncements();
 
   // --- Profile checklist ---

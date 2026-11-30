@@ -81,3 +81,17 @@ test('user tools: details, sign out everywhere, verify email, send reset, export
   assert.equal((await adm.post('/api/admin/user/delete', { username: '../x', confirm: '../x' })).status, 404);
   const log = (await adm.get('/api/admin/audit?action=admin-user-delete')).json.rows; assert.ok(log.length);
 });
+
+test('announcements are images only: SVG, scripts and oversized data are refused', async () => {
+  const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  const post = (list) => adm.post('/api/kv', { scope: 'admin', ops: [{ k: 'tba_announcements', v: JSON.stringify(list) }] });
+  assert.equal((await post([{ id: 'a1', image: png, alt: 'x', audience: 'all', createdAt: new Date().toISOString() }])).json.rejected.length, 0);
+  for (const bad of ['data:image/svg+xml;base64,PHN2ZyBvbmxvYWQ9YWxlcnQoMSk+', 'data:text/html;base64,PHNjcmlwdD4=', 'javascript:alert(1)', 'https://evil.example/x.png', png + '"><script>', 'data:image/png;base64,' + 'A'.repeat(1700000)]) {
+    assert.ok((await post([{ id: 'b', image: bad, audience: 'all' }])).json.rejected.includes('tba_announcements'), bad.slice(0, 30));
+  }
+  assert.ok((await post([{ id: 'c', image: png, audience: 'everyone' }])).json.rejected.length === 1, 'bad audience');
+  const user = (await signup(env.base, 'seesann', { email: 'seesann@example.com' })).c;
+  const boot = JSON.parse((await user.get('/api/boot')).json.data.tba_announcements);
+  assert.equal(boot.length, 1); assert.equal(boot[0].image, png);
+  assert.equal((await user.post('/api/kv', { ops: [{ k: 'tba_announcements', v: '[]' }] })).json.rejected.length, 1, 'users cannot post announcements');
+});

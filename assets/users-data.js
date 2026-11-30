@@ -2529,20 +2529,89 @@ function tbaGetAllAnnouncements() {
   }
 }
 
-function tbaPostAnnouncement(title, body, audience) {
-  title = (title || '').trim().slice(0, 80);
-  body = (body || '').trim().slice(0, 600);
-  if (!title) return { ok: false, error: 'no-title' };
-  if (!body) return { ok: false, error: 'no-body' };
+// An announcement is a single image the team posts. It's shown full-screen the
+// next time someone opens Home after it goes up (see tbaShowAnnouncementOverlay).
+var TBA_ANNOUNCEMENT_IMAGE_RE = /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+\/=]+$/;
+function tbaPostAnnouncement(image, alt, audience) {
+  alt = (alt || '').trim().slice(0, 120);
+  if (!image || !TBA_ANNOUNCEMENT_IMAGE_RE.test(image)) return { ok: false, error: 'no-image' };
+  if (image.length > 1600000) return { ok: false, error: 'too-big' };
   if (!TBA_ANNOUNCEMENT_AUDIENCES[audience]) return { ok: false, error: 'bad-audience' };
   var list = tbaGetAllAnnouncements();
   var item = {
     id: 'an_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
-    title: title, body: body, audience: audience, createdAt: new Date().toISOString()
+    image: image, alt: alt, audience: audience, createdAt: new Date().toISOString()
   };
   list.push(item);
   localStorage.setItem('tba_announcements', JSON.stringify(list));
   return { ok: true, announcement: item };
+}
+
+// Turns a chosen picture file into a web-friendly data URL: downscaled to at most
+// 1600px on its longest side and re-encoded as JPEG, so it stays small and can't be
+// anything other than a plain image.
+function tbaPrepareAnnouncementImage(file) {
+  return new Promise(function (resolve, reject) {
+    if (!file || !/^image\/(png|jpeg|webp|gif)$/.test(file.type)) return reject(new Error('type'));
+    if (file.size > 12 * 1024 * 1024) return reject(new Error('size'));
+    var url = URL.createObjectURL(file);
+    var img = new Image();
+    img.onload = function () {
+      var scale = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+      var w = Math.max(1, Math.round(img.naturalWidth * scale)), h = Math.max(1, Math.round(img.naturalHeight * scale));
+      var c = document.createElement('canvas'); c.width = w; c.height = h;
+      var ctx = c.getContext('2d'); ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, w, h); ctx.drawImage(img, 0, 0, w, h);
+      URL.revokeObjectURL(url);
+      var q = 0.88, out = c.toDataURL('image/jpeg', q);
+      while (out.length > 1400000 && q > 0.4) { q -= 0.1; out = c.toDataURL('image/jpeg', q); }
+      out.length > 1600000 ? reject(new Error('size')) : resolve(out);
+    };
+    img.onerror = function () { URL.revokeObjectURL(url); reject(new Error('type')); };
+    img.src = url;
+  });
+}
+
+// Full-screen, one image at a time, closed with the button, Esc or a click on the dark
+// area. Closing marks it read for this account, so it only ever shows once.
+function tbaShowAnnouncementOverlay(items, onDone) {
+  items = (items || []).filter(function (a) { return a.image; });
+  if (!items.length || document.getElementById('tba-announce-overlay')) { if (onDone) onDone(); return; }
+  if (!document.getElementById('tba-announce-styles')) {
+    var st = document.createElement('style'); st.id = 'tba-announce-styles';
+    st.textContent =
+      '#tba-announce-overlay{position:fixed;inset:0;z-index:100000;background:rgba(10,8,6,.94);display:flex;align-items:center;justify-content:center;opacity:0;transition:opacity .2s;}' +
+      '#tba-announce-overlay.show{opacity:1;}' +
+      '#tba-announce-overlay img{max-width:100vw;max-height:100vh;width:auto;height:auto;object-fit:contain;display:block;}' +
+      '#tba-announce-close{position:absolute;top:max(14px,env(safe-area-inset-top));right:14px;min-width:44px;height:44px;padding:0 18px;border-radius:999px;border:0;background:#fff;color:#1a1410;font:700 14px/1 system-ui,sans-serif;cursor:pointer;box-shadow:0 2px 12px rgba(0,0,0,.4);}' +
+      '#tba-announce-close:focus-visible{outline:3px solid #c1652c;outline-offset:2px;}' +
+      '#tba-announce-count{position:absolute;bottom:max(14px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);color:#fff;font:600 13px/1 system-ui,sans-serif;background:rgba(0,0,0,.5);padding:8px 14px;border-radius:999px;}';
+    document.head.appendChild(st);
+  }
+  var idx = 0, lastFocus = document.activeElement, prevOverflow = document.body.style.overflow;
+  var overlay = document.createElement('div');
+  overlay.id = 'tba-announce-overlay'; overlay.setAttribute('role', 'dialog'); overlay.setAttribute('aria-modal', 'true'); overlay.setAttribute('aria-label', 'Announcement');
+  var img = document.createElement('img');
+  var closeBtn = document.createElement('button'); closeBtn.type = 'button'; closeBtn.id = 'tba-announce-close'; closeBtn.textContent = items.length > 1 ? 'Next' : 'Close'; closeBtn.setAttribute('aria-label', items.length > 1 ? 'Next announcement' : 'Close announcement');
+  var count = document.createElement('div'); count.id = 'tba-announce-count'; count.hidden = items.length < 2;
+  overlay.appendChild(img); overlay.appendChild(closeBtn); overlay.appendChild(count);
+  document.body.appendChild(overlay); document.body.style.overflow = 'hidden';
+  function paint() {
+    var a = items[idx]; img.src = a.image; img.alt = a.alt || 'Announcement from the team';
+    count.textContent = (idx + 1) + ' of ' + items.length;
+    var last = idx === items.length - 1; closeBtn.textContent = last ? 'Close' : 'Next'; closeBtn.setAttribute('aria-label', last ? 'Close announcement' : 'Next announcement');
+  }
+  function advance() {
+    tbaMarkAnnouncementsRead([items[idx].id]);
+    if (idx < items.length - 1) { idx++; paint(); return; }
+    document.removeEventListener('keydown', onKey, true); overlay.remove(); document.body.style.overflow = prevOverflow;
+    if (lastFocus && lastFocus.focus) try { lastFocus.focus(); } catch (e) {}
+    if (onDone) onDone();
+  }
+  function onKey(e) { if (e.key === 'Escape') { e.preventDefault(); advance(); } else if (e.key === 'Tab') { e.preventDefault(); closeBtn.focus(); } }
+  closeBtn.addEventListener('click', advance);
+  overlay.addEventListener('click', function (e) { if (e.target === overlay) advance(); });
+  document.addEventListener('keydown', onKey, true);
+  paint(); requestAnimationFrame(function () { overlay.classList.add('show'); closeBtn.focus(); });
 }
 
 function tbaDeleteAnnouncement(id) {
@@ -2553,7 +2622,7 @@ function tbaDeleteAnnouncement(id) {
 function tbaGetAnnouncementsForMe() {
   var role = localStorage.getItem('tba_role');
   return tbaGetAllAnnouncements()
-    .filter(function (a) { return a.audience === 'all' || a.audience === role; })
+    .filter(function (a) { return a.image && (a.audience === 'all' || a.audience === role); })
     .sort(function (a, b) { return new Date(b.createdAt) - new Date(a.createdAt); });
 }
 
@@ -3810,7 +3879,7 @@ function tbaGetNotifications() {
   tbaGetAnnouncementsForMe().forEach(function (a) {
     var at = new Date(a.createdAt).getTime();
     if (at < joinedMs || Date.now() - at > 30 * 24 * 60 * 60 * 1000) return;
-    notifications.push({ id: 'announce-' + a.id, icon: '📢', title: 'Announcement', text: a.title, date: a.createdAt, link: 'announcements.html' });
+    notifications.push({ id: 'announce-' + a.id, icon: '📢', title: 'Announcement', text: 'The team posted a new announcement', date: a.createdAt, link: 'announcements.html' });
   });
 
   // Someone joined through your invite link.

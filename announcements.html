@@ -82,11 +82,17 @@
     : items.map(function (a) {
         var unread = read.indexOf(a.id) === -1;
         return '<section class="settings-card announcement' + (unread ? ' unread' : '') + '">' +
-          '<div class="announcement-head"><h2>' + escapeHtml(a.title) + '</h2>' + (unread ? '<span class="announcement-new">New</span>' : '') + '</div>' +
-          '<p class="announcement-date">' + tbaFormatDateLong(a.createdAt) + (a.audience !== 'all' ? ' \u00B7 for ' + escapeHtml(TBA_ANNOUNCEMENT_AUDIENCES[a.audience].toLowerCase()) : '') + '</p>' +
-          '<p class="announcement-body">' + escapeHtml(a.body).replace(/\n/g, '<br>') + '</p>' +
+          '<div class="announcement-head"><span class="announcement-date" style="margin:0;">' + tbaFormatDateLong(a.createdAt) + (a.audience !== 'all' ? ' \u00B7 for ' + escapeHtml(TBA_ANNOUNCEMENT_AUDIENCES[a.audience].toLowerCase()) : '') + '</span>' + (unread ? '<span class="announcement-new">New</span>' : '') + '</div>' +
+          '<button type="button" class="announcement-img-btn" data-open="' + escapeHtml(a.id) + '" aria-label="View announcement full screen"><img class="announcement-img" src="' + a.image + '" alt="' + escapeHtml(a.alt || 'Announcement from the team') + '"></button>' +
           '</section>';
       }).join('');
+
+  list.querySelectorAll('[data-open]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var id = b.getAttribute('data-open');
+      tbaShowAnnouncementOverlay(items.filter(function (a) { return a.id === id; }));
+    });
+  });
 
   // Opening the page counts as reading everything on it.
   tbaMarkAnnouncementsRead(items.map(function (a) { return a.id; }));

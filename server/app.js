@@ -188,6 +188,20 @@ function createApp(overrides = {}) {
     if (o.signatures && typeof o.signatures === 'object') { const s = {}; Object.keys(o.signatures).forEach((k) => { s[k] = null; }); o.signatures = s; }
     return o;
   }
+  // Announcements are images only, and only real PNG/JPEG/WebP/GIF data (never SVG or anything with script).
+  const ANNOUNCE_IMG_RE = /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/;
+  function cleanAnnouncements(list) {
+    if (!Array.isArray(list) || list.length > 40) return null;
+    const out = [];
+    for (const a of list) {
+      if (!a || typeof a !== 'object') return null;
+      if (!a.image) { out.push({ id: String(a.id || '').slice(0, 40), title: String(a.title || '').slice(0, 80), body: String(a.body || '').slice(0, 600), audience: ['all', 'business', 'influencer'].includes(a.audience) ? a.audience : 'all', createdAt: String(a.createdAt || '').slice(0, 40) }); continue; } // an old text announcement, kept so it can be deleted
+      if (typeof a.image !== 'string' || a.image.length > 1600000 || !ANNOUNCE_IMG_RE.test(a.image)) return null;
+      if (!['all', 'business', 'influencer'].includes(a.audience)) return null;
+      out.push({ id: String(a.id || '').slice(0, 40), image: a.image, alt: String(a.alt || '').slice(0, 120), audience: a.audience, createdAt: String(a.createdAt || new Date().toISOString()).slice(0, 40) });
+    }
+    return out;
+  }
   function applyOps(session, admin, ops) {
     const me = session && session.username; const values = {}; const rejected = []; const alerts = [];
     if (!Array.isArray(ops) || ops.length > 200) throw Object.assign(new Error('bad-ops'), { status: 400 });
@@ -203,6 +217,7 @@ function createApp(overrides = {}) {
           let parsed = null;
           if (val !== null) { try { parsed = JSON.parse(val); } catch (e) { rejected.push(key); continue; } if (parsed === null || typeof parsed !== 'object') { rejected.push(key); continue; } }
           if (key === 'tba_contracts' && parsed && !config.features.signing) parsed = parsed.map(draftOnly);
+          if (key === 'tba_announcements' && parsed) { parsed = cleanAnnouncements(parsed); if (!parsed) { rejected.push(key); continue; } }
           const prevCur = readGlobal(key); const prevLen = Array.isArray(prevCur) ? prevCur.length : 0;
           let next;
           if (rule.kind === 'list' && !admin) {
