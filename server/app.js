@@ -167,6 +167,7 @@ function createApp(overrides = {}) {
         data[key] = JSON.stringify(v.filter((it) => policy.mentions(it, me)).map(policy.scrub));
       } else data[key] = JSON.stringify(Array.isArray(v) ? v.map(policy.scrub) : v);
       if (key === 'tba_contracts' && !config.features.signing && data[key]) data[key] = JSON.stringify(JSON.parse(data[key]).map(draftOnly));
+      if (key === 'tba_announcements') data[key] = announcementsView(v);
     }
     for (const r of db.prepare("SELECT key, value FROM kv_global WHERE key LIKE 'tba_profile_views_%'").all()) data[r.key] = r.value;
     if (admin) { data.tba_admin_authed = '1'; }
@@ -201,6 +202,11 @@ function createApp(overrides = {}) {
       out.push({ id: String(a.id || '').slice(0, 40), image: a.image, alt: String(a.alt || '').slice(0, 120), audience: a.audience, createdAt: String(a.createdAt || new Date().toISOString()).slice(0, 40) });
     }
     return out;
+  }
+  // The browser gets a small link for each announcement picture, not the picture itself, so
+  // every page load stays light and the image is cached after the first view.
+  function announcementsView(list) {
+    return JSON.stringify((Array.isArray(list) ? list : []).map((x) => (x && x.image && /^[A-Za-z0-9_]{1,40}$/.test(String(x.id)) ? Object.assign({}, x, { image: '/api/announcement-image/' + x.id }) : x)));
   }
   function applyOps(session, admin, ops) {
     const me = session && session.username; const values = {}; const rejected = []; const alerts = [];
@@ -265,6 +271,7 @@ function createApp(overrides = {}) {
   function canonicalPrivate(owner, key) { const r = db.prepare('SELECT value FROM kv_private WHERE username = ? AND key = ?').get(owner, key); return r ? r.value : null; }
   function canonicalGlobal(key, session, admin) {
     if (key === 'tba_local_accounts') return accountsValue(admin);
+    if (key === 'tba_announcements') return announcementsView(readGlobal(key));
     if (policy.GLOBALS[key] && policy.GLOBALS[key].read === 'none') return null;
     const v = readGlobal(key); if (v === null) return null;
     const rule = policy.GLOBALS[key];
@@ -365,6 +372,18 @@ function createApp(overrides = {}) {
         out.networkValue = canonicalPrivate(s.username, 'tba_network_' + s.username.toLowerCase());
         return sendJson(res, 200, Object.assign({ ok: true }, out));
       }
+      const imgm = /^\/api\/announcement-image\/([A-Za-z0-9_]{1,40})$/.exec(p);
+      if (imgm) {
+        const adm = getSession(req, true); const usr = getSession(req, false);
+        if (!adm && !usr) return fail(res, 401, 'unauthenticated');
+        const list = readGlobal('tba_announcements');
+        const item = Array.isArray(list) ? list.find((x) => x && x.id === imgm[1] && x.image) : null;
+        const mm = item && /^data:image\/(png|jpeg|webp|gif);base64,([A-Za-z0-9+/=]+)$/.exec(item.image);
+        if (!mm || (!adm && item.audience !== 'all' && item.audience !== usr.user.role)) return fail(res, 404, 'not-found');
+        const buf = Buffer.from(mm[2], 'base64');
+        res.writeHead(200, { 'Content-Type': 'image/' + mm[1], 'Content-Length': buf.length, 'Cache-Control': 'private, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; sandbox" });
+        return res.end(buf);
+      }
       if (p === '/api/health') return sendJson(res, 200, { ok: true });
       if (p.startsWith('/api/invite/')) {
         const name = decodeURIComponent(p.slice(12));
@@ -395,7 +414,7 @@ function createApp(overrides = {}) {
     if (!sameOriginOk(req)) return fail(res, 403, 'bad-origin');
     if (req.headers['x-tba'] !== '1') return fail(res, 403, 'bad-request');
     let body;
-    try { body = await readBody(req, res, p === '/api/kv' ? 5 * 1024 * 1024 : 32 * 1024); } catch (e) { return fail(res, e.status || 400, e.message); }
+    try { body = await readBody(req, res, p === '/api/kv' ? 5 * 1024 * 1024 : p === '/api/admin/announcements/create' ? 2.5 * 1024 * 1024 : 32 * 1024); } catch (e) { return fail(res, e.status || 400, e.message); }
     const needCsrf = !['/api/login', '/api/signup', '/api/forgot', '/api/reset', '/api/verify-email', '/api/admin/login'].includes(p);
     if (needCsrf) {
       const s = getSession(req, p.startsWith('/api/admin/') || (p === '/api/kv' && body.scope === 'admin'));
@@ -497,6 +516,23 @@ function createApp(overrides = {}) {
       const { csrf } = createSession(res, null, true);
       log('admin', 'admin-login');
       return sendJson(res, 200, { ok: true, csrf });
+    }
+    if (p === '/api/admin/announcements/create' || p === '/api/admin/announcements/delete') {
+      if (!getSession(req, true)) return fail(res, 401, 'unauthenticated');
+      const result = tx(db, () => {
+        const cur = readGlobal('tba_announcements'); const list = Array.isArray(cur) ? cur : [];
+        if (p.endsWith('delete')) { const next = list.filter((x) => x && x.id !== body.id); db.prepare('INSERT INTO kv_global (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('tba_announcements', JSON.stringify(next)); return { list: next }; }
+        if (list.length >= 40) return { error: 'too-many' };
+        const clean = cleanAnnouncements([{ id: 'an_' + Date.now().toString(36) + sec.randomToken(4).replace(/[^A-Za-z0-9]/g, ''), image: body.image, alt: body.alt, audience: body.audience, createdAt: new Date().toISOString() }]);
+        if (!clean || !clean[0].image) return { error: 'no-image' };
+        const next = list.concat(clean);
+        if (Buffer.byteLength(JSON.stringify(next)) > 40 * 1024 * 1024) return { error: 'too-many' };
+        db.prepare('INSERT INTO kv_global (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('tba_announcements', JSON.stringify(next));
+        return { list: next };
+      });
+      if (result.error) return fail(res, 400, result.error);
+      log('admin', p.endsWith('delete') ? 'admin-announcement-delete' : 'admin-announcement-create', p.endsWith('delete') ? String(body.id).slice(0, 40) : body.audience);
+      return sendJson(res, 200, { ok: true, announcements: announcementsView(result.list) });
     }
     if (p.startsWith('/api/admin/') && !['/api/admin/login', '/api/admin/logout'].includes(p)) {
       if (!getSession(req, true)) return fail(res, 401, 'unauthenticated');

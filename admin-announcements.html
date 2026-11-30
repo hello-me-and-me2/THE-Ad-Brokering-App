@@ -52,9 +52,10 @@
     <h2>New announcement</h2>
     <p class="announce-help">Upload one image. The next time each person opens their Home page, it covers the whole screen until they close it. Wide or tall, any picture works; it is shown whole, never cropped. Put your words inside the image.</p>
     <form id="announce-form" class="announce-form" novalidate>
-      <label class="announce-file">Image (PNG, JPG, WebP or GIF)
-        <input type="file" id="announce-file" accept="image/png,image/jpeg,image/webp,image/gif">
+      <label class="announce-file">Image (or drag one onto this box)
+        <input type="file" id="announce-file" accept="image/*">
       </label>
+      <p class="announce-status" id="announce-status" role="status" aria-live="polite"></p>
       <div class="announce-preview" id="announce-preview" hidden><img id="announce-preview-img" alt="Preview of the announcement image"></div>
       <label class="announce-file">Short description for screen readers (optional)
         <input type="text" id="announce-alt" maxlength="120" placeholder="e.g. Summer sale starts Friday" autocomplete="off">
@@ -98,36 +99,54 @@
     audienceSelect.appendChild(opt);
   });
 
-  var ERRORS = { 'no-image': 'Choose an image first.', 'too-big': 'That image is too large even after shrinking. Try a smaller one.', 'bad-audience': 'Pick who it\'s for.' };
+  var ERRORS = { 'no-image': 'Choose an image first.', 'too-big': 'That image is too large even after shrinking. Try a smaller one.', 'bad-audience': 'Pick who it\'s for.', 'storage-full': 'This browser\'s storage is full. Delete an older announcement and try again.', 'too-many': 'There are too many announcements already. Delete an older one first.', 'unauthenticated': 'Your admin session ended. Sign in again.', 'bad-csrf': 'Your admin session ended. Sign in again.', 'network': 'Couldn\'t reach the server. Check your connection and try again.' };
   var chosenImage = null;
+  var preparing = false;
   var errEl = document.getElementById('announce-error');
+  var postBtn = document.querySelector('#announce-form button[type=submit]');
+  var statusEl = document.getElementById('announce-status');
   function showErr(t) { errEl.textContent = t; errEl.hidden = !t; }
 
-  document.getElementById('announce-file').addEventListener('change', function () {
-    var f = this.files && this.files[0];
+  function handleFile(f) {
     chosenImage = null; showErr('');
     document.getElementById('announce-preview').hidden = true;
     if (!f) return;
+    preparing = true; statusEl.textContent = 'Getting your image ready…'; postBtn.disabled = true;
     tbaPrepareAnnouncementImage(f).then(function (data) {
       chosenImage = data;
       document.getElementById('announce-preview-img').src = data;
       document.getElementById('announce-preview').hidden = false;
+      statusEl.textContent = 'Image ready (' + Math.round(data.length * 0.75 / 1024) + ' KB).';
     }).catch(function (e) {
-      showErr(e && e.message === 'size' ? 'That file is too large (12 MB max).' : 'That file isn\'t a usable image. Use PNG, JPG, WebP or GIF.');
-    });
+      statusEl.textContent = '';
+      showErr(e && e.message === 'size' ? 'That file is too large to use. Try a smaller picture.' : 'That file can\'t be read as a picture. Try a PNG or JPG (iPhone HEIC photos may need converting first).');
+    }).then(function () { preparing = false; postBtn.disabled = false; });
+  }
+  document.getElementById('announce-file').addEventListener('change', function () { handleFile(this.files && this.files[0]); });
+  var form = document.getElementById('announce-form');
+  ['dragover', 'dragenter'].forEach(function (ev) { form.addEventListener(ev, function (e) { e.preventDefault(); form.classList.add('dragging'); }); });
+  ['dragleave', 'drop'].forEach(function (ev) { form.addEventListener(ev, function () { form.classList.remove('dragging'); }); });
+  form.addEventListener('drop', function (e) {
+    e.preventDefault();
+    var f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (f) { try { document.getElementById('announce-file').files = e.dataTransfer.files; } catch (x) {} handleFile(f); }
   });
 
-  document.getElementById('announce-form').addEventListener('submit', function (e) {
+  form.addEventListener('submit', function (e) {
     e.preventDefault();
-    var r = tbaPostAnnouncement(chosenImage, document.getElementById('announce-alt').value, audienceSelect.value);
-    if (!r.ok) { showErr(ERRORS[r.error] || 'Something went wrong.'); return; }
-    showErr('');
-    chosenImage = null;
-    document.getElementById('announce-file').value = '';
-    document.getElementById('announce-alt').value = '';
-    document.getElementById('announce-preview').hidden = true;
-    tbaShowToast('Announcement posted', 'success');
-    renderList();
+    if (preparing) { showErr('Hold on, the image is still being prepared.'); return; }
+    postBtn.disabled = true; statusEl.textContent = 'Posting…';
+    tbaPostAnnouncementAsync(chosenImage, document.getElementById('announce-alt').value, audienceSelect.value).then(function (r) {
+      postBtn.disabled = false; statusEl.textContent = '';
+      if (!r.ok) { showErr(ERRORS[r.error] || 'The server didn\'t accept it (' + r.error + ').'); return; }
+      showErr('');
+      chosenImage = null;
+      document.getElementById('announce-file').value = '';
+      document.getElementById('announce-alt').value = '';
+      document.getElementById('announce-preview').hidden = true;
+      tbaShowToast('Announcement posted', 'success');
+      renderList();
+    });
   });
 
   function renderList() {
@@ -150,9 +169,10 @@
     }).join('');
     list.querySelectorAll('[data-delete]').forEach(function (b) {
       b.addEventListener('click', function () {
-        tbaDeleteAnnouncement(b.getAttribute('data-delete'));
+        var done = tbaDeleteAnnouncement(b.getAttribute('data-delete'));
         tbaShowToast('Announcement deleted');
         renderList();
+        if (done && done.then) done.then(renderList);
       });
     });
   }

@@ -804,3 +804,5 @@ img.admin-avatar-lg { object-fit: cover; }
 .announce-thumb { flex: 0 0 120px; }
 .announce-thumb img { display: block; width: 120px; height: 80px; object-fit: cover; border-radius: 8px; }
 .announce-old { font-size: 12px; opacity: .7; }
+.announce-form.dragging { outline: 2px dashed #c1652c; outline-offset: 6px; border-radius: 10px; }
+.announce-status { margin: 0; min-height: 1em; font-size: 12.5px; opacity: .75; }

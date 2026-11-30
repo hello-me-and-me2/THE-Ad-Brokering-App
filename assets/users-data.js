@@ -2543,8 +2543,21 @@ function tbaPostAnnouncement(image, alt, audience) {
     image: image, alt: alt, audience: audience, createdAt: new Date().toISOString()
   };
   list.push(item);
-  localStorage.setItem('tba_announcements', JSON.stringify(list));
+  try { localStorage.setItem('tba_announcements', JSON.stringify(list)); }
+  catch (e) { return { ok: false, error: 'storage-full' }; } // the browser's storage is full: delete older ones
   return { ok: true, announcement: item };
+}
+
+// Works in both modes and always answers with a promise. On the live server the image goes
+// straight to the server (which checks it and says yes or no), so "posted" really means posted.
+function tbaPostAnnouncementAsync(image, alt, audience) {
+  if (!window.__TBA_SERVER) return Promise.resolve(tbaPostAnnouncement(image, alt, audience));
+  if (!image || !TBA_ANNOUNCEMENT_IMAGE_RE.test(image)) return Promise.resolve({ ok: false, error: 'no-image' });
+  if (!TBA_ANNOUNCEMENT_AUDIENCES[audience]) return Promise.resolve({ ok: false, error: 'bad-audience' });
+  return window.tbaApi('/api/admin/announcements/create', { image: image, alt: (alt || '').trim().slice(0, 120), audience: audience }).then(function (r) {
+    if (r.status === 200) { window.tbaServerMerge({ tba_announcements: r.json.announcements }); return { ok: true }; }
+    return { ok: false, error: (r.json && r.json.error) || 'server' };
+  }).catch(function () { return { ok: false, error: 'network' }; });
 }
 
 // Turns a chosen picture file into a web-friendly data URL: downscaled to at most
@@ -2552,22 +2565,32 @@ function tbaPostAnnouncement(image, alt, audience) {
 // anything other than a plain image.
 function tbaPrepareAnnouncementImage(file) {
   return new Promise(function (resolve, reject) {
-    if (!file || !/^image\/(png|jpeg|webp|gif)$/.test(file.type)) return reject(new Error('type'));
-    if (file.size > 12 * 1024 * 1024) return reject(new Error('size'));
-    var url = URL.createObjectURL(file);
-    var img = new Image();
-    img.onload = function () {
-      var scale = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
-      var w = Math.max(1, Math.round(img.naturalWidth * scale)), h = Math.max(1, Math.round(img.naturalHeight * scale));
-      var c = document.createElement('canvas'); c.width = w; c.height = h;
-      var ctx = c.getContext('2d'); ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, w, h); ctx.drawImage(img, 0, 0, w, h);
-      URL.revokeObjectURL(url);
-      var q = 0.88, out = c.toDataURL('image/jpeg', q);
-      while (out.length > 1400000 && q > 0.4) { q -= 0.1; out = c.toDataURL('image/jpeg', q); }
-      out.length > 1600000 ? reject(new Error('size')) : resolve(out);
+    if (!file) return reject(new Error('type'));
+    if (file.size > 25 * 1024 * 1024) return reject(new Error('size'));
+    var reader = new FileReader();
+    reader.onerror = function () { reject(new Error('read')); };
+    reader.onload = function () {
+      var img = new Image();
+      img.onerror = function () { reject(new Error('type')); };
+      img.onload = function () {
+        try {
+          var scale = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+          var w = Math.max(1, Math.round(img.naturalWidth * scale)), h = Math.max(1, Math.round(img.naturalHeight * scale));
+          var c = document.createElement('canvas'); c.width = w; c.height = h;
+          var ctx = c.getContext('2d'); ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, w, h); ctx.drawImage(img, 0, 0, w, h);
+          var q = 0.88, out = c.toDataURL('image/jpeg', q);
+          while (out.length > 1400000 && q > 0.35) { q -= 0.1; out = c.toDataURL('image/jpeg', q); }
+          if (out.length > 1600000) { // still huge: shrink the picture itself
+            var s2 = 0.7; c.width = Math.round(w * s2); c.height = Math.round(h * s2);
+            ctx = c.getContext('2d'); ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, c.width, c.height); ctx.drawImage(img, 0, 0, c.width, c.height);
+            out = c.toDataURL('image/jpeg', 0.7);
+          }
+          out.length > 1600000 ? reject(new Error('size')) : resolve(out);
+        } catch (e) { reject(new Error('type')); }
+      };
+      img.src = reader.result; // read as a data: URL (not a blob: URL) so it works inside locked-down preview frames too
     };
-    img.onerror = function () { URL.revokeObjectURL(url); reject(new Error('type')); };
-    img.src = url;
+    reader.readAsDataURL(file);
   });
 }
 
@@ -2615,6 +2638,10 @@ function tbaShowAnnouncementOverlay(items, onDone) {
 }
 
 function tbaDeleteAnnouncement(id) {
+  if (window.__TBA_SERVER) {
+    window.tbaServerMerge({ tba_announcements: JSON.stringify(tbaGetAllAnnouncements().filter(function (a) { return a.id !== id; })) });
+    return window.tbaApi('/api/admin/announcements/delete', { id: id }).then(function (r) { if (r.json && r.json.announcements) window.tbaServerMerge({ tba_announcements: r.json.announcements }); return r.status === 200; });
+  }
   localStorage.setItem('tba_announcements', JSON.stringify(tbaGetAllAnnouncements().filter(function (a) { return a.id !== id; })));
 }
 

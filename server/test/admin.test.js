@@ -92,6 +92,28 @@ test('announcements are images only: SVG, scripts and oversized data are refused
   assert.ok((await post([{ id: 'c', image: png, audience: 'everyone' }])).json.rejected.length === 1, 'bad audience');
   const user = (await signup(env.base, 'seesann', { email: 'seesann@example.com' })).c;
   const boot = JSON.parse((await user.get('/api/boot')).json.data.tba_announcements);
-  assert.equal(boot.length, 1); assert.equal(boot[0].image, png);
+  assert.equal(boot.length, 1); assert.equal(boot[0].image, '/api/announcement-image/a1', 'pages get a link, not the picture');
+  const img = await fetch(env.base + '/api/announcement-image/a1', { headers: { cookie: Object.entries(user.jar).map(([k, v]) => k + '=' + v).join('; ') } });
+  assert.equal(img.status, 200); assert.equal(img.headers.get('content-type'), 'image/png'); assert.match(img.headers.get('content-security-policy'), /sandbox/);
+  assert.equal((await fetch(env.base + '/api/announcement-image/a1')).status, 401, 'signed-out visitors cannot fetch it');
   assert.equal((await user.post('/api/kv', { ops: [{ k: 'tba_announcements', v: '[]' }] })).json.rejected.length, 1, 'users cannot post announcements');
+});
+
+test('posting an announcement through the admin endpoint: validated, listed, served, deletable', async () => {
+  const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  const big = 'data:image/jpeg;base64,' + 'A'.repeat(1400000);
+  const r = await adm.post('/api/admin/announcements/create', { image: big, alt: 'big one', audience: 'business' });
+  assert.equal(r.status, 200, r.text.slice(0, 100));
+  const list = JSON.parse(r.json.announcements); const mine = list.find((x) => x.alt === 'big one');
+  assert.match(mine.image, /^\/api\/announcement-image\/an_/);
+  const creator = (await signup(env.base, 'creatorann', { email: 'creatorann@example.com' })).c;
+  const jar = (c) => Object.entries(c.jar).map(([k, v]) => k + '=' + v).join('; ');
+  assert.equal((await fetch(env.base + mine.image, { headers: { cookie: jar(creator) } })).status, 404, 'a creator cannot fetch a business-only image');
+  assert.equal((await fetch(env.base + mine.image, { headers: { cookie: jar(adm) } })).status, 200, 'admin can');
+  for (const bad of [{ image: 'data:image/svg+xml;base64,PHN2Zz4=', audience: 'all' }, { image: png, audience: 'nobody' }, { image: 'nope', audience: 'all' }, {}]) assert.equal((await adm.post('/api/admin/announcements/create', bad)).status, 400, JSON.stringify(bad).slice(0, 40));
+  assert.ok([401, 403].includes((await creator.post('/api/admin/announcements/create', { image: png, audience: 'all' })).status));
+  assert.ok([401, 403].includes((await client(env.base).post('/api/admin/announcements/create', { image: png, audience: 'all' })).status));
+  const del = await adm.post('/api/admin/announcements/delete', { id: mine.image.split('/').pop() });
+  assert.equal(JSON.parse(del.json.announcements).some((x) => x.alt === 'big one'), false);
+  assert.equal((await fetch(env.base + mine.image, { headers: { cookie: jar(adm) } })).status, 404);
 });
