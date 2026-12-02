@@ -17,6 +17,7 @@
   function onReady(fn) { if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', fn); else fn(); }
   function safe(fn, fallback) { try { return fn(); } catch (e) { return fallback; } }
   W.tbaEsc = esc;
+  W.TBA_WHATSNEW_LATEST = '2026-12-02'; // date of the newest entry on whatsnew.html
 
   // ---------------------------------------------------------------- styles
   function ensureStyles() {
@@ -41,6 +42,7 @@
       '.tba-trust.compact{justify-content:flex-start;margin:4px 0 0;gap:6px;}' +
       '.tba-trust-chip{display:inline-flex;align-items:center;gap:5px;padding:5px 11px;border-radius:999px;font-size:12.5px;font-weight:600;border:1px solid color-mix(in srgb,currentColor 18%,transparent);background:color-mix(in srgb,currentColor 5%,transparent);}' +
       '.tba-trust.compact .tba-trust-chip{font-size:11.5px;padding:3px 9px;}' +
+      '.tba-trust-chip[hidden],.tba-banner[hidden],.tba-fbtn[hidden]{display:none!important;}' +
       '.tba-trust-chip.good{border-color:rgba(52,201,138,.55);}' +
       '.tba-trust-chip.muted{opacity:.7;font-weight:500;}' +
       // menus
@@ -68,6 +70,7 @@
       '.tba-sheet dd{margin:0;}' +
       '.tba-sheet .fine{font-size:12px;opacity:.7;line-height:1.5;border-top:1px solid color-mix(in srgb,currentColor 20%,transparent);padding-top:12px;margin-top:16px;}' +
       '@media print{body.tba-printing-sheet>*:not(.tba-fx-overlay){display:none!important;}body.tba-printing-sheet .tba-fx-overlay{position:static;background:none;padding:0;display:block;}body.tba-printing-sheet .tba-fx-modal{box-shadow:none;max-height:none;overflow:visible;width:100%;padding:0;color:#000;background:#fff;}body.tba-printing-sheet .tba-fx-actions{display:none!important;}}' +
+      '.tba-invoice h1{font-size:26px;margin:0}.tba-invoice h3{margin:16px 0 4px;font-size:12.5px;text-transform:uppercase;letter-spacing:.06em;opacity:.7}.tba-invoice .meta{opacity:.7;margin:4px 0 16px}.tba-invoice .two{display:grid;grid-template-columns:1fr 1fr;gap:20px}.tba-invoice table{width:100%;border-collapse:collapse;margin:16px 0}.tba-invoice th,.tba-invoice td{padding:8px 6px;border-bottom:1px solid #ccc}.tba-invoice .fine{font-size:12px;opacity:.65;border-top:1px solid #ccc;padding-top:10px;margin-top:22px}.tba-invoice .note{font-size:14px}' +
       // email banner
       '.tba-banner{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:center;padding:9px 16px;font-size:13.5px;background:#fff4e6;color:#4a2a10;border-bottom:1px solid #f0cfa6;}' +
       '.tba-banner .tba-fbtn{padding:5px 14px;font-size:12.5px;}' +

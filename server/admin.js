@@ -127,6 +127,10 @@ function createAdmin({ db, config, msgs, readGlobal, issueToken, mailLater, dele
       if (p === '/api/admin/overview') return reply(200, overview()), true;
       if (p === '/api/admin/audit') return reply(200, auditList(url.searchParams)), true;
       if (p === '/api/admin/backups') return reply(200, { backups: listBackups(), keep: config.backupKeep }), true;
+      if (p === '/api/admin/social') {
+        const rows = db.prepare("SELECT id, username, platform, url, code, status, created_at FROM social_proofs WHERE status = 'pending' ORDER BY created_at LIMIT 200").all();
+        return reply(200, { requests: rows.map((r) => ({ id: r.id, username: r.username, platform: r.platform, url: r.url, code: r.code, createdAt: r.created_at })) }), true;
+      }
       let mm = /^\/api\/admin\/user\/([A-Za-z0-9_]+)$/.exec(p);
       if (mm) { const d = userDetail(mm[1]); return d ? reply(200, d) : fail(res, 404, 'not-found'), true; }
       mm = /^\/api\/admin\/user\/([A-Za-z0-9_]+)\/export$/.exec(p);
@@ -137,6 +141,13 @@ function createAdmin({ db, config, msgs, readGlobal, issueToken, mailLater, dele
         return reply(200, { account: { username: a.username, email: a.email, role: a.role, joinedAt: a.created_at, emailVerified: !!a.email_verified }, data, messageCount: db.prepare('SELECT COUNT(*) n FROM messages WHERE sender = ?').get(a.username).n, note: 'Message contents are private and not included.' }), true;
       }
       return false;
+    }
+    if (p === '/api/admin/social/decide') {
+      const row = db.prepare("SELECT * FROM social_proofs WHERE id = ? AND status = 'pending'").get(String(body.id || ''));
+      if (!row) return fail(res, 404, 'not-found'), true;
+      db.prepare('UPDATE social_proofs SET status = ?, decided_at = ? WHERE id = ?').run(body.confirm === true ? 'confirmed' : 'rejected', Date.now(), row.id);
+      log('admin', body.confirm === true ? 'admin-social-confirm' : 'admin-social-reject', row.username + ' ' + row.platform);
+      return reply(200, {}), true;
     }
     if (p === '/api/admin/backup') { const b = createBackup(); log('admin', 'admin-backup', b.name); return reply(200, b), true; }
     if (p === '/api/admin/restore-user') { const r = restoreUser(body.backup, body.username); log('admin', 'admin-restore-user', body.username + ' from ' + body.backup + ' → ' + (r.error || 'ok')); return reply(r.status, r.error ? r : { restoredValues: r.restoredValues, recreatedAccount: r.recreatedAccount }), true; }

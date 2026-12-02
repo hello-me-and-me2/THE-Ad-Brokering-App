@@ -1495,8 +1495,10 @@ function tbaSubmitReview(contractId, toUsername, rating, text) {
   var myUsername = localStorage.getItem('tba_username');
   var contract = tbaGetContract(contractId);
   if (!contract || contract.status !== 'agreed') return null;
-  if (!myUsername || contract.owner !== myUsername) return null;
-  if (contract.participants.indexOf(toUsername) === -1) return null;
+  if (!myUsername) return null;
+  // The person who drafted the contract can review the others on it, and each of them can review the person who drafted it.
+  var okTargets = contract.owner === myUsername ? contract.participants : (contract.participants.some(function (p) { return p.toLowerCase() === myUsername.toLowerCase(); }) ? [contract.owner] : []);
+  if (okTargets.indexOf(toUsername) === -1) return null;
   if (tbaGetMyReviewForContract(contractId, toUsername)) return null;
 
   var stars = Math.max(1, Math.min(5, Math.round(Number(rating) || 0)));
@@ -2854,7 +2856,7 @@ function tbaGetSupportRequests() {
   }
 }
 
-var TBA_SUPPORT_TOPICS = { account: 'My account', deals: 'Deals & contracts', content: 'Videos & outreach', bug: 'Something is broken', other: 'Something else' };
+var TBA_SUPPORT_TOPICS = { account: 'My account', deals: 'Deals & contracts', content: 'Videos & outreach', bug: 'Something is broken', other: 'Something else', feedback: 'Feedback or a feature idea' };
 
 function tbaSubmitSupportRequest(topic, message, email) {
   message = (message || '').trim().slice(0, 1000);
@@ -3971,6 +3973,14 @@ function tbaGetNotifications() {
     notifications.push({ id: 'announce-' + a.id, icon: '📢', title: 'Announcement', text: 'The team posted a new announcement', date: a.createdAt, link: 'announcements.html' });
   });
 
+  // A reminder to review the other side after a deal is agreed, and again once it has been paid.
+  if (window.tbaGetReviewDue) {
+    window.tbaGetReviewDue().forEach(function (d) {
+      var c = tbaGetContract(d.contractId);
+      notifications.push({ id: 'review-due-' + d.contractId + '-' + d.peer + '-' + (d.paid ? 'paid' : 'agreed'), icon: '⭐', title: d.paid ? 'Paid. How did it go?' : 'Deal agreed. Leave a review?', text: 'Review @' + d.peer + ' for "' + d.name + '"', date: (c && c.agreedAt) || new Date().toISOString(), link: 'messaging.html?contract=' + encodeURIComponent(d.contractId) });
+    });
+  }
+
   // Someone joined through your invite link.
   tbaGetMyReferrals().forEach(function (r) {
     notifications.push({
@@ -4457,6 +4467,7 @@ function tbaHasAcceptedTerms() {
 }
 
 function tbaAcceptTerms() {
+  if (window.__TBA_SERVER && window.tbaApi) window.tbaApi('/api/account/accept-terms', {}); // the server records which version was accepted
   localStorage.setItem('tba_terms_accepted', '1');
   localStorage.setItem('tba_terms_accepted_at', new Date().toISOString());
 }

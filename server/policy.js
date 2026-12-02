@@ -4,11 +4,11 @@
 
 // Per-account keys are stored as "<base>_<username>".
 // Readable by every signed-in user (shown on public profiles / directory).
-const PUBLIC_BASES = new Set(['bio', 'links', 'profile_pic', 'niche', 'followers', 'mediakit', 'brand', 'videos', 'open_to_work', 'champion', 'verification_status', 'verification_reason', 'plan', 'egg_keeper_best', 'network'].map((b) => 'tba_' + b));
+const PUBLIC_BASES = new Set(['bio', 'links', 'profile_pic', 'niche', 'followers', 'mediakit', 'brand', 'videos', 'open_to_work', 'champion', 'verification_status', 'verification_reason', 'plan', 'egg_keeper_best', 'network', 'portfolio', 'availability', 'public_profile'].map((b) => 'tba_' + b));
 // Server-owned: the owner can read them, but never write them directly.
 const SERVER_OWNED_BASES = new Set(['tba_network', 'tba_email', 'tba_password_hash', 'tba_plan', 'tba_verification_status', 'tba_verification_reason', 'tba_verification_submitted_at', 'tba_champion'].map((b) => b));
 // Never sent to the browser at all.
-const HIDDEN_BASES = new Set(['tba_password_hash']);
+const HIDDEN_BASES = new Set(['tba_password_hash', 'tba_social']); // never stored by the browser: the server builds tba_social_* from its own table
 const PRIVATE_BASE_RE = /^tba_[a-z0-9_]{1,60}$/;
 
 const MAX_VALUE_BYTES = 3 * 1024 * 1024;   // one value (e.g. a profile picture)
@@ -30,6 +30,7 @@ const GLOBALS = {
   tba_reports: { kind: 'list', read: 'involved' },
   tba_support_requests: { kind: 'list', read: 'involved' },
   tba_contracts: { kind: 'list', read: 'involved' },
+  tba_deliverables: { kind: 'list', read: 'involved' },
   tba_announcements: { kind: 'admin', read: 'all' },
   tba_suspended: { kind: 'admin', read: 'all' },
   tba_verification_overrides: { kind: 'admin', read: 'all' },
@@ -39,7 +40,7 @@ const GLOBALS = {
   tba_local_accounts: { kind: 'readonly', read: 'all' },
   tba_reset_tokens: { kind: 'readonly', read: 'none' }
 };
-const INVOLVED_FIELDS = ['author', 'from', 'to', 'owner', 'user', 'username', 'reporter', 'reported', 'target', 'sender', 'recipient', 'applicant', 'brand', 'business', 'influencer', 'creator', 'by', 'createdBy', 'authorUsername', 'partyA', 'partyB', 'parties', 'participants'];
+const INVOLVED_FIELDS = ['author', 'from', 'to', 'owner', 'user', 'username', 'reporter', 'reported', 'target', 'sender', 'recipient', 'applicant', 'brand', 'business', 'influencer', 'creator', 'by', 'createdBy', 'authorUsername', 'partyA', 'partyB', 'parties', 'participants', 'fromUsername', 'toUsername'];
 // Profile view counters are per-profile open keys.
 const OPEN_PREFIXES = ['tba_profile_views_'];
 const LOCAL_ONLY = new Set(['tba_authed', 'tba_username', 'tba_role', 'tba_admin_authed', 'tba_terms_accepted', 'tba_terms_accepted_at']);

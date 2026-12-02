@@ -17,6 +17,7 @@
 <script>window.TBA_MSG_POLL_MS = 1500;</script>
 <script src="assets/users-data.js"></script>
 <script src="assets/features.js"></script>
+<script src="assets/extras.js"></script>
 </head>
 <body>
 
@@ -144,7 +145,7 @@
 
 <footer>
   &copy; 2026 THE INTROductory. Built with care by Andre Anderson &amp; team.
-  <span style="margin-left:10px;"><a href="terms.html" style="color:inherit;">Terms</a> &middot; <a href="privacy.html" style="color:inherit;">Privacy</a> &middot; <a href="help.html" style="color:inherit;">Help</a> &middot; <a href="announcements.html" style="color:inherit;">News</a></span>
+  <span style="margin-left:10px;"><a href="terms.html" style="color:inherit;">Terms</a> &middot; <a href="privacy.html" style="color:inherit;">Privacy</a> &middot; <a href="whatsnew.html" style="color:inherit;">What's new</a> &middot; <a href="abuse.html" style="color:inherit;">Report abuse</a> &middot; <a href="help.html" style="color:inherit;">Help</a> &middot; <a href="announcements.html" style="color:inherit;">News</a></span>
 </footer>
 
 
@@ -314,7 +315,7 @@
     var championFlair = (m.from === 'me' && tbaIsChampion())
       ? '<span class="tba-champion-flair" title="Champion">\u{1F3C6}</span>'
       : '';
-    return '<div class="bubble ' + (m.from === 'me' ? 'me' : 'them') + '">' + escapeHtml(m.text) + championFlair + '</div>';
+    return '<div class="bubble ' + (m.from === 'me' ? 'me' : 'them') + '">' + escapeHtml(m.text) + championFlair + tbaByLabel(m) + '</div>';
   }
 
   function renderDealPanel(thread) {
@@ -534,6 +535,7 @@
     sendMyMessage({ from: 'me', text: text });
   }
 
+  tbaMountSavedReplies(document.getElementById('chat-offer-toggle-btn'), chatInputEl);
   var lastTypingPing = 0;
   chatInputEl.addEventListener('input', function () {
     if (!TBA_REAL_MSG || !activeThreadUsername || !chatInputEl.value || Date.now() - lastTypingPing < 2500) return;
@@ -1284,6 +1286,7 @@
     actionsHtml += '<button type="button" class="btn-contract-action btn-download" id="download-contract-btn">Download</button>';
     actionsHtml += '<button type="button" class="btn-contract-action btn-download" id="print-contract-btn">Print / Save as PDF</button>';
     actionsHtml += '<button type="button" class="btn-contract-action btn-download" id="summary-contract-btn">Deal summary</button>';
+    if (contract.status === 'agreed') actionsHtml += '<button type="button" class="btn-contract-action btn-download" id="invoice-contract-btn">Make an invoice</button>';
 
     var dueDate = tbaGetContractDueDate(contract);
     var dueHtml = '';
@@ -1309,7 +1312,7 @@
       '<pre class="contract-text-block" id="contract-text-block">' + escapeHtml(latest.text) + '</pre>' +
       '<div class="contract-actions-row">' + actionsHtml + '</div>' +
       renderSignatureSection(contract) +
-      (isOwner ? renderPaymentSection(contract) + renderReviewSection(contract) : '');
+      (isOwner ? renderPaymentSection(contract) : '') + renderReviewSection(contract) + (contract.status === 'agreed' ? tbaDeliverablesHtml(contract) : '');
 
     contractsViewEl.innerHTML = html;
 
@@ -1361,7 +1364,11 @@
     }
 
     wireSignatureForm(contract);
-    if (isOwner) { wireReviewForms(contract); wirePaymentSection(contract); }
+    wireReviewForms(contract);
+    if (isOwner) wirePaymentSection(contract);
+    tbaWireDeliverables(contract, function () { renderContractViewer(contract.id); });
+    var invoiceBtn = document.getElementById('invoice-contract-btn');
+    if (invoiceBtn) invoiceBtn.addEventListener('click', function () { tbaOpenInvoice({ contractId: contract.id }); });
   }
 
   // A record of whether this deal has been paid — there's no real
@@ -1408,7 +1415,9 @@
   function renderReviewSection(contract) {
     if (contract.status !== 'agreed') return '';
 
-    return '<div class="review-section">' + contract.participants.map(function (username) {
+    var meNow = localStorage.getItem('tba_username');
+    var reviewTargets = contract.owner === meNow ? contract.participants : [contract.owner];
+    return '<div class="review-section">' + reviewTargets.map(function (username) {
       var existing = tbaGetMyReviewForContract(contract.id, username);
       var counterpart = tbaGetUserByUsername(username);
       var label = counterpart ? counterpart.name : ('@' + username);

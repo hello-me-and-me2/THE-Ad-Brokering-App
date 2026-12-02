@@ -17,6 +17,7 @@
 <link rel="stylesheet" href="assets/settings.css">
 <script src="assets/users-data.js"></script>
 <script src="assets/features.js"></script>
+<script src="assets/extras.js"></script>
 </head>
 <body>
 
@@ -84,13 +85,15 @@
       <div id="notif-prefs"></div>
     </section>
 
+    <div id="settings-extras"></div>
+
     <section class="settings-card" id="chat-privacy-card">
       <h2>Chat privacy</h2>
       <p class="settings-help">These work both ways: if you turn one off, you stop seeing it from other people too.</p>
       <div id="chat-privacy"></div>
     </section>
 
-    <section class="settings-card">
+    <section class="settings-card" id="data-card">
       <h2>Your data</h2>
       <p class="settings-help">Download everything tied to your account — profile, contracts, reviews, posts — as a JSON file. Your password is never included.</p>
       <button type="button" class="settings-btn" id="export-btn">Download my data</button>
@@ -102,7 +105,7 @@
 
 <footer>
   &copy; 2026 THE INTROductory. Built with care by Andre Anderson &amp; team.
-  <span style="margin-left:10px;"><a href="terms.html" style="color:inherit;">Terms</a> &middot; <a href="privacy.html" style="color:inherit;">Privacy</a> &middot; <a href="help.html" style="color:inherit;">Help</a> &middot; <a href="announcements.html" style="color:inherit;">News</a></span>
+  <span style="margin-left:10px;"><a href="terms.html" style="color:inherit;">Terms</a> &middot; <a href="privacy.html" style="color:inherit;">Privacy</a> &middot; <a href="whatsnew.html" style="color:inherit;">What's new</a> &middot; <a href="abuse.html" style="color:inherit;">Report abuse</a> &middot; <a href="help.html" style="color:inherit;">Help</a> &middot; <a href="announcements.html" style="color:inherit;">News</a></span>
 </footer>
 
 <script>
@@ -188,6 +191,12 @@
         }
       });
     });
+  }
+
+  tbaMountSettingsExtras(document.getElementById('settings-extras'));
+  // A teammate signed in to a business account can't change the account itself.
+  if (window.__TBA_SERVER && window.__TBA_SERVER.user && window.__TBA_SERVER.user.actorName) {
+    ['account-card', 'danger-card', 'data-card'].forEach(function (id) { var el = document.getElementById(id); if (el) el.hidden = true; });
   }
 
   // Chat privacy: "Seen" marks and "is typing…"

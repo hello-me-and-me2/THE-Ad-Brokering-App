@@ -73,6 +73,44 @@ function openDb(config) {
       created_at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS messages_pair ON messages(pair, id);
+    CREATE TABLE IF NOT EXISTS devices (
+      username TEXT NOT NULL COLLATE NOCASE,
+      hash TEXT NOT NULL,
+      first_seen INTEGER NOT NULL,
+      last_seen INTEGER NOT NULL,
+      PRIMARY KEY (username, hash)
+    );
+    CREATE TABLE IF NOT EXISTS team_members (
+      id TEXT PRIMARY KEY,
+      account TEXT NOT NULL COLLATE NOCASE,
+      email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+      name TEXT NOT NULL,
+      pw_hash TEXT NOT NULL DEFAULT '',
+      state TEXT NOT NULL CHECK (state IN ('invited','active')),
+      created_at TEXT NOT NULL,
+      last_login INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS team_account ON team_members(account);
+    CREATE TABLE IF NOT EXISTS social_proofs (
+      id TEXT PRIMARY KEY,
+      username TEXT NOT NULL COLLATE NOCASE,
+      platform TEXT NOT NULL,
+      url TEXT NOT NULL,
+      code TEXT NOT NULL,
+      status TEXT NOT NULL CHECK (status IN ('pending','confirmed','rejected')),
+      created_at INTEGER NOT NULL,
+      decided_at INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS social_user ON social_proofs(username);
+    CREATE TABLE IF NOT EXISTS push_subs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      username TEXT NOT NULL COLLATE NOCASE,
+      endpoint TEXT NOT NULL UNIQUE,
+      p256dh TEXT NOT NULL,
+      auth TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS push_user ON push_subs(username);
     CREATE TABLE IF NOT EXISTS reads (
       pair TEXT NOT NULL,
       username TEXT NOT NULL COLLATE NOCASE,
@@ -97,6 +135,13 @@ function openDb(config) {
       detail TEXT
     );
   `);
+  // Columns added after first release: add them to existing databases too.
+  for (const sql of [
+    'ALTER TABLE sessions ADD COLUMN ua TEXT',
+    'ALTER TABLE sessions ADD COLUMN actor TEXT',
+    'ALTER TABLE accounts ADD COLUMN terms_version TEXT',
+    'ALTER TABLE accounts ADD COLUMN terms_at TEXT'
+  ]) { try { db.exec(sql); } catch (e) { /* already there */ } }
   return db;
 }
 

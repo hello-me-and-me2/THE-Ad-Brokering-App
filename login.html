@@ -8,9 +8,11 @@
 <meta name="description" content="THE INTROductory — where brands and influencers meet, message, and work out a sponsorship deal, honestly and in the open.">
 <meta property="og:title" content="THE INTROductory">
 <meta property="og:description" content="Where brands and creators sit down at the same table — deals made the honest way.">
-<meta property="og:image" content="assets/profile-picture.png">
+<meta property="og:image" content="{{BASE_URL}}/assets/og-image.png">
+<meta property="og:url" content="{{BASE_URL}}/login.html">
+<link rel="canonical" href="{{BASE_URL}}/login.html">
 <meta property="og:type" content="website">
-<meta name="twitter:card" content="summary">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:wght@500;600;700&family=DM+Sans:wght@400;500;700&display=swap" rel="stylesheet">
@@ -20,6 +22,8 @@
 <link rel="apple-touch-icon" href="assets/icon-180.png">
 <link rel="stylesheet" href="assets/signin.css">
 <script src="assets/users-data.js"></script>
+<script src="assets/features.js"></script>
+<script src="assets/extras.js"></script>
 </head>
 <body>
 
@@ -120,6 +124,23 @@
           <p class="signin-foot"><a href="#" data-switch-to="login">Back to log in</a></p>
         </div>
 
+        <div class="auth-tab-panel" id="tab-team" hidden>
+          <h2>Join the team</h2>
+          <p class="signin-sub" id="team-sub">You were invited to help run a business account. Choose your name and a password.</p>
+          <form id="team-form" novalidate>
+            <label class="field">
+              Your name
+              <input type="text" id="team-name-input" maxlength="60" placeholder="e.g. Alex Rivera" autocomplete="name">
+            </label>
+            <label class="field">
+              Password
+              <input type="password" id="team-pw-input" placeholder="At least 8 characters" autocomplete="new-password">
+            </label>
+            <p class="field-error" id="team-error" hidden></p>
+            <button type="submit" class="btn-submit">Join the team</button>
+          </form>
+        </div>
+
         <div class="auth-tab-panel" id="tab-resetpw" hidden>
           <h2>Choose a new password</h2>
           <p class="signin-sub" id="resetpw-sub"></p>
@@ -142,7 +163,7 @@
 
 <footer>
   &copy; 2026 THE INTROductory. Built with care by Andre Anderson &amp; team.
-  <span style="margin-left:10px;"><a href="terms.html" style="color:inherit;">Terms</a> &middot; <a href="privacy.html" style="color:inherit;">Privacy</a></span>
+  <span style="margin-left:10px;"><a href="terms.html" style="color:inherit;">Terms</a> &middot; <a href="privacy.html" style="color:inherit;">Privacy</a> &middot; <a href="whatsnew.html" style="color:inherit;">What's new</a> &middot; <a href="abuse.html" style="color:inherit;">Report abuse</a></span>
 </footer>
 
 <script>
@@ -177,6 +198,7 @@
     document.getElementById('tab-login').hidden = name !== 'login';
     document.getElementById('tab-forgot').hidden = name !== 'forgot';
     document.getElementById('tab-resetpw').hidden = name !== 'resetpw';
+    document.getElementById('tab-team').hidden = name !== 'team';
   }
   tabButtons.forEach(function (btn) {
     btn.addEventListener('click', function () { showTab(btn.dataset.tab); });
@@ -216,6 +238,26 @@
   });
 
   var resetToken = new URLSearchParams(window.location.search).get('reset');
+  // An invitation to join a business account's team: ?team=<token>
+  var teamToken = new URLSearchParams(window.location.search).get('team');
+  if (teamToken && window.__TBA_SERVER) {
+    showTab('team');
+    document.getElementById('team-form').addEventListener('submit', function (e) {
+      e.preventDefault();
+      var err = document.getElementById('team-error'); err.hidden = true;
+      tbaApi('/api/team/accept', { token: teamToken, name: document.getElementById('team-name-input').value, password: document.getElementById('team-pw-input').value }).then(function (r) {
+        if (r.status === 200) {
+          history.replaceState(null, '', 'login.html'); showTab('login');
+          document.getElementById('login-username').value = r.json.email || '';
+          tbaShowToast('You are on the team. Log in with your email and password.', 'success');
+        } else {
+          err.textContent = r.json && r.json.error === 'weak-password' ? 'Choose a stronger password: at least 8 characters, nothing common or guessable.' : 'This invitation has expired or was already used. Ask for a new one.';
+          err.hidden = false;
+        }
+      });
+    });
+  }
+
   var verifyToken = new URLSearchParams(window.location.search).get('verify');
   if (verifyToken && window.__TBA_SERVER) {
     tbaApi('/api/verify-email', { token: verifyToken }).then(function (r) {

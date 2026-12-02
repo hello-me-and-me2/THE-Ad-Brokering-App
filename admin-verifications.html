@@ -54,6 +54,12 @@
     <div id="pending-list"></div>
   </div>
 
+  <div class="panel" id="social-panel" style="margin-top: 20px;" hidden>
+    <h2>Channel ownership checks <span id="social-count"></span></h2>
+    <p class="admin-sub">A creator added a channel link and was given a code to put in that channel's bio or description. Open the link, look for the code, then confirm or reject.</p>
+    <div id="social-list"></div>
+  </div>
+
   <div class="panel" id="log-panel" style="margin-top: 20px;">
     <h2>Recently Reviewed</h2>
     <ul class="verify-log-list" id="log-list"></ul>
@@ -166,6 +172,32 @@
 
   renderPending();
   renderLog();
+
+  // Channel ownership checks (live server only)
+  if (window.__TBA_SERVER) {
+    (function () {
+      var NAMES = { youtube: 'YouTube', tiktok: 'TikTok', instagram: 'Instagram', x: 'X', twitch: 'Twitch', linkedin: 'LinkedIn' };
+      function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+      function load() {
+        tbaApiGet('/api/admin/social').then(function (r) {
+          if (r.status !== 200) return;
+          var reqs = r.json.requests;
+          document.getElementById('social-panel').hidden = false;
+          document.getElementById('social-count').textContent = '(' + reqs.length + ')';
+          document.getElementById('social-list').innerHTML = reqs.length ? reqs.map(function (q) {
+            return '<div class="verify-request-card"><div class="verify-request-info"><div class="verify-request-name">@' + esc(q.username) + ' &middot; ' + esc(NAMES[q.platform] || q.platform) + '</div>' +
+              '<div class="verify-request-meta"><a href="' + esc(q.url) + '" target="_blank" rel="noopener noreferrer nofollow">' + esc(q.url) + '</a></div>' +
+              '<div class="verify-reason">Code to look for: <b style="font-family:monospace;font-size:15px;">' + esc(q.code) + '</b></div></div>' +
+              '<div class="verify-actions"><button type="button" class="btn-approve" data-id="' + esc(q.id) + '" data-yes="1">Confirm</button><button type="button" class="btn-deny" data-id="' + esc(q.id) + '">Reject</button></div></div>';
+          }).join('') : '<div class="admin-empty">Nothing waiting.</div>';
+          document.querySelectorAll('#social-list [data-id]').forEach(function (b) {
+            b.addEventListener('click', function () { tbaApi('/api/admin/social/decide', { id: b.getAttribute('data-id'), confirm: b.hasAttribute('data-yes') }).then(function () { tbaShowToast(b.hasAttribute('data-yes') ? 'Channel confirmed' : 'Rejected'); load(); }); });
+          });
+        });
+      }
+      load();
+    })();
+  }
 </script>
 </body>
 </html>

@@ -16,6 +16,7 @@
 <link rel="stylesheet" href="assets/home.css">
 <script src="assets/users-data.js"></script>
 <script src="assets/features.js"></script>
+<script src="assets/extras.js"></script>
 </head>
 <body>
 
@@ -64,6 +65,11 @@
       <a href="announcements.html" class="see-all-link">See all &rarr;</a>
     </div>
     <div id="announce-items"></div>
+  </div>
+
+  <div class="checklist-panel" id="review-panel" hidden>
+    <div class="checklist-head"><div><h2>How did it go?</h2><p id="review-sub"></p></div></div>
+    <ul class="checklist-items" id="review-items"></ul>
   </div>
 
   <div class="checklist-panel" id="checklist-panel" hidden>
@@ -157,7 +163,7 @@
 
 <footer>
   &copy; 2026 THE INTROductory. Built with care by Andre Anderson &amp; team.
-  <span style="margin-left:10px;"><a href="terms.html" style="color:inherit;">Terms</a> &middot; <a href="privacy.html" style="color:inherit;">Privacy</a> &middot; <a href="help.html" style="color:inherit;">Help</a> &middot; <a href="announcements.html" style="color:inherit;">News</a></span>
+  <span style="margin-left:10px;"><a href="terms.html" style="color:inherit;">Terms</a> &middot; <a href="privacy.html" style="color:inherit;">Privacy</a> &middot; <a href="whatsnew.html" style="color:inherit;">What's new</a> &middot; <a href="abuse.html" style="color:inherit;">Report abuse</a> &middot; <a href="help.html" style="color:inherit;">Help</a> &middot; <a href="announcements.html" style="color:inherit;">News</a></span>
 </footer>
 
 
@@ -265,6 +271,19 @@
   // New announcements cover the whole screen the first time you open Home after they're posted.
   tbaShowAnnouncementOverlay(tbaGetUnreadAnnouncements().slice().reverse(), renderAnnouncements);
   renderAnnouncements();
+
+  // --- Reviews waiting to be written ---
+  (function () {
+    var due = tbaGetReviewDue();
+    var panel = document.getElementById('review-panel');
+    panel.hidden = due.length === 0;
+    if (!due.length) return;
+    var paid = due.some(function (d) { return d.paid; });
+    document.getElementById('review-sub').textContent = paid ? 'A deal has been paid. A short review helps the next person decide.' : 'You agreed a deal. A short review helps the next person decide.';
+    document.getElementById('review-items').innerHTML = due.slice(0, 4).map(function (d) {
+      return '<li><span class="checklist-check"></span><a href="messaging.html?contract=' + encodeURIComponent(d.contractId) + '">Review @' + escapeHtmlForActivity(d.peer) + ' for "' + escapeHtmlForActivity(d.name) + '" &rarr;</a></li>';
+    }).join('') + (due.length > 4 ? '<li><span class="checklist-check"></span><span>+ ' + (due.length - 4) + ' more</span></li>' : '');
+  })();
 
   // --- Profile checklist ---
   // Only shown while something's still missing, and only until it's

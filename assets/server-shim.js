@@ -110,8 +110,10 @@
   window.__TBA_FEATURES = boot.features || {};
   // Fill in who runs the site (Terms, Privacy Policy, footers) from the server's settings.
   var site = boot.site || {};
+  window.__TBA_SITE = site;
   document.addEventListener('DOMContentLoaded', function () {
     document.querySelectorAll('[data-op="name"]').forEach(function (el) { if (site.operator) el.textContent = site.operator; });
+    document.querySelectorAll('[data-op="terms-version"]').forEach(function (el) { if (site.termsVersion) el.textContent = site.termsVersion; });
     document.querySelectorAll('[data-op="law"]').forEach(function (el) { if (site.law) el.textContent = site.law; });
     document.querySelectorAll('[data-op="email-link"]').forEach(function (el) { if (site.contactEmail) { el.textContent = site.contactEmail; el.setAttribute('href', 'mailto:' + site.contactEmail); } });
     document.querySelectorAll('[data-op="address"]').forEach(function (el) { if (site.address) { el.textContent = site.address; var box = el.closest('[data-op-show]'); if (box) box.hidden = false; } });

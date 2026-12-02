@@ -40,6 +40,9 @@ function loadConfig(overrides = {}) {
     scrypt: { N: Number(pick('scryptN', 'SCRYPT_N', 65536)), r: 8, p: 1 },
     // Shown on the Terms, Privacy Policy and footer; support and report alerts go to contactEmail.
     operator: { name: String(pick('operatorName', 'OPERATOR_NAME', '')), contactEmail: String(pick('contactEmail', 'CONTACT_EMAIL', '')), address: String(pick('operatorAddress', 'OPERATOR_ADDRESS', '')), law: String(pick('governingLaw', 'GOVERNING_LAW', '')) },
+    termsVersion: String(pick('termsVersion', 'TERMS_VERSION', '2026-11-29')),
+    vapid: { publicKey: String(pick('vapidPublicKey', 'VAPID_PUBLIC_KEY', '')), privateKey: String(pick('vapidPrivateKey', 'VAPID_PRIVATE_KEY', '')), allowAnyHost: !!overrides.pushAllowAnyHost },
+    teamMax: 5,
     plan: { name: 'Standard', monthlyPrice: 0 },
     // Contract signing is OFF in the live site. The earlier version that had it is kept in git (tag archive/with-signing).
     features: { signing: String(pick('featureSigning', 'FEATURE_SIGNING', 'false')) === 'true' },

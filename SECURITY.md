@@ -60,6 +60,15 @@ Real one-to-one messaging runs through the server (`server/messages.js`). A conv
 
 "Seen" marks and "is typing…" only flow when **both** people have them switched on (Settings → Chat privacy); typing is never stored and a read mark can only move forward, up to messages that really exist. Public trust numbers (member since, deals agreed, typical reply speed) are computed from real activity and need at least 3 replies before any reply speed is shown. The help assistant is a fixed library of answers with no AI and no access to accounts or messages; questions it can't answer are recorded (first 120 characters, no name) in the audit log as `help-miss` so the help centre can be improved.
 
+## Accounts, teams, channels, public pages and push
+
+- **Devices.** Sessions record browser type only (no IP). A random per-browser id (HttpOnly cookie) triggers a "new sign-in" email for browsers we haven't seen. Owners can sign out any or all other devices.
+- **Teams (business accounts).** Up to 5 teammates, each with their own email and password, acting as the account. They can't change email/password, delete the account, manage the team, see the device list or export data. Their messages carry a server-set "sent by" label that can't be forged, and removal signs them out at once.
+- **Channel proofs.** Creators submit a link to YouTube, TikTok, Instagram, X, Twitch or LinkedIn and get a code to place in their bio; an admin confirms by looking. The server never fetches those links. Confirmed proofs are server-written and can't be set from the browser.
+- **Public profiles.** Opt-in, server-rendered, escaped, no scripts, no email, same "not found" for private and missing. `robots.txt`, `sitemap.xml` and `/.well-known/security.txt` are served.
+- **Push.** Web Push with VAPID, encrypted per RFC 8291 (checked against the RFC's own test vector). The server only contacts known push services, never an address a user supplies, and alerts never contain message text.
+- **Terms versions.** Everyone must accept the current `TERMS_VERSION` after it changes.
+
 ## Network, legal pages and data handling
 
 Connections ("The Network") need both people to agree through the server, and each person's list is written only by the server. The Terms and Privacy Policy describe the real system; the operator name, contact email, postal address and governing law shown in them (and used for support/report alert emails) come from `OPERATOR_NAME`, `CONTACT_EMAIL`, `OPERATOR_ADDRESS` and `GOVERNING_LAW`. Production refuses to start without the first two. Security records are deleted after 12 months, expired sessions and links are cleaned up every 6 hours, and Settings → Download my data exports everything the server holds about the person. Have a lawyer review the Terms and Privacy Policy before launch.

@@ -17,6 +17,7 @@
 <link rel="stylesheet" href="assets/settings.css">
 <script src="assets/users-data.js"></script>
 <script src="assets/features.js"></script>
+<script src="assets/extras.js"></script>
 </head>
 <body>
 
@@ -69,6 +70,16 @@
       <p class="settings-help">We couldn't find an answer for that. Try different words, or <a href="#contact">send us a message</a>.</p>
     </section>
 
+    <section class="settings-card" id="feedback-card">
+      <h2>Share an idea</h2>
+      <p class="settings-help">Something that would make the site better for you? Tell us. We read every one. <a href="whatsnew.html">See what's new</a> <span class="tba-trust-chip good" id="new-chip" hidden>New</span></p>
+      <form id="idea-form" class="settings-form" novalidate>
+        <label>Your idea<textarea id="idea-text" maxlength="1000" placeholder="I wish I could..."></textarea></label>
+        <p class="settings-msg" id="idea-msg" hidden></p>
+        <button type="submit" class="settings-btn">Send my idea</button>
+      </form>
+    </section>
+
     <section class="settings-card" id="contact-card">
       <h2 id="contact">Contact support</h2>
       <p class="settings-help">You can also email us at <a data-op="email-link" href="mailto:andre.jacob.anderson@gmail.com">andre.jacob.anderson@gmail.com</a>.</p>
@@ -86,7 +97,7 @@
 
 <footer>
   &copy; 2026 THE INTROductory. Built with care by Andre Anderson &amp; team.
-  <span style="margin-left:10px;"><a href="terms.html" style="color:inherit;">Terms</a> &middot; <a href="privacy.html" style="color:inherit;">Privacy</a> &middot; <a href="help.html" style="color:inherit;">Help</a> &middot; <a href="announcements.html" style="color:inherit;">News</a></span>
+  <span style="margin-left:10px;"><a href="terms.html" style="color:inherit;">Terms</a> &middot; <a href="privacy.html" style="color:inherit;">Privacy</a> &middot; <a href="whatsnew.html" style="color:inherit;">What's new</a> &middot; <a href="abuse.html" style="color:inherit;">Report abuse</a> &middot; <a href="help.html" style="color:inherit;">Help</a> &middot; <a href="announcements.html" style="color:inherit;">News</a></span>
 </footer>
 
 <script>
@@ -123,6 +134,21 @@
   document.getElementById('help-search').addEventListener('input', function () { renderFaq(this.value); });
   renderFaq('');
   if (location.hash && location.hash !== '#contact') { /* leave other anchors alone */ }
+
+  // "Share an idea" goes to the same inbox as support requests, labelled as feedback.
+  document.getElementById('idea-form').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var msg = document.getElementById('idea-msg'), txt = document.getElementById('idea-text').value;
+    var r = tbaSubmitSupportRequest('feedback', txt, tbaGetMyEmail() || 'none@example.invalid');
+    if (r.ok) { document.getElementById('idea-text').value = ''; msg.textContent = 'Thank you. We read every idea.'; msg.className = 'settings-msg ok'; tbaShowToast('Idea sent', 'success'); }
+    else { msg.textContent = r.error === 'no-message' ? 'Write your idea first.' : 'Couldn\'t send that. Try again.'; msg.className = 'settings-msg bad'; }
+    msg.hidden = false;
+  });
+  // A "New" tag if the changelog has something you haven't opened yet.
+  (function () {
+    var seen = localStorage.getItem(tbaAccountKey('tba_whatsnew_seen')) || '';
+    if (window.TBA_WHATSNEW_LATEST && seen < window.TBA_WHATSNEW_LATEST) document.getElementById('new-chip').hidden = false;
+  })();
 
   var topicSelect = document.getElementById('support-topic');
   Object.keys(TBA_SUPPORT_TOPICS).forEach(function (k) {

@@ -16,6 +16,7 @@
 <link rel="stylesheet" href="assets/profile.css">
 <script src="assets/users-data.js"></script>
 <script src="assets/features.js"></script>
+<script src="assets/extras.js"></script>
 </head>
 <body>
 
@@ -53,7 +54,7 @@
 
 <footer>
   &copy; 2026 THE INTROductory. Built with care by Andre Anderson &amp; team.
-  <span style="margin-left:10px;"><a href="terms.html" style="color:inherit;">Terms</a> &middot; <a href="privacy.html" style="color:inherit;">Privacy</a> &middot; <a href="help.html" style="color:inherit;">Help</a> &middot; <a href="announcements.html" style="color:inherit;">News</a></span><span id="egg-dot" aria-hidden="true" title="nothing to see here&#8230; 👀">&#9917;</span>
+  <span style="margin-left:10px;"><a href="terms.html" style="color:inherit;">Terms</a> &middot; <a href="privacy.html" style="color:inherit;">Privacy</a> &middot; <a href="whatsnew.html" style="color:inherit;">What's new</a> &middot; <a href="abuse.html" style="color:inherit;">Report abuse</a> &middot; <a href="help.html" style="color:inherit;">Help</a> &middot; <a href="announcements.html" style="color:inherit;">News</a></span><span id="egg-dot" aria-hidden="true" title="nothing to see here&#8230; 👀">&#9917;</span>
 </footer>
 
 
@@ -233,6 +234,102 @@
       : '';
 
     return '<div class="profile-brand-section"><h3>Company &amp; Brand Guidelines</h3>' + company + working + guidelines + '</div>';
+  }
+
+  // ---- Availability, past work and verified channels ----
+  function safeHref(u) { try { var x = new URL(u); return (x.protocol === 'https:' || x.protocol === 'http:') ? x.toString() : null; } catch (e) { return null; } }
+  function fmtShort(d) { return new Date(d + 'T12:00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }); }
+
+  function renderAvailabilitySection(user) {
+    if (user.role !== 'influencer') return '';
+    var a = tbaAvailabilityText(user.username), busy = tbaGetAvailability(user.username).busy.filter(function (b) { return b.to >= new Date().toISOString().slice(0, 10); }).sort(function (x, y) { return x.from < y.from ? -1 : 1; });
+    if (!user.isYou && busy.length === 0) return '<div class="profile-mediakit-section profile-avail-section"><h3>Availability</h3><p>🟢 ' + escapeHtml(a.text) + '</p></div>';
+    return '<div class="profile-mediakit-section profile-avail-section"><h3>Availability</h3><p id="avail-text">' + (a.open ? '🟢 ' : '🔴 ') + escapeHtml(a.text) + '</p>' +
+      (busy.length ? '<ul class="avail-list" style="list-style:none;padding:0;margin:6px 0;">' + busy.map(function (b) {
+        return '<li style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:4px 0;"><span>' + escapeHtml(fmtShort(b.from)) + ' to ' + escapeHtml(fmtShort(b.to)) + (b.note ? ' <span style="opacity:.7">(' + escapeHtml(b.note) + ')</span>' : '') + '</span>' +
+          (user.isYou ? '<button type="button" class="tba-fbtn" data-avail-del="' + escapeHtml(b.id) + '" aria-label="Remove these dates" style="padding:2px 10px;">✕</button>' : '') + '</li>';
+      }).join('') + '</ul>' : '') +
+      (user.isYou ? '<form id="avail-form" style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;margin-top:8px;"><label style="font-size:12.5px;font-weight:700;">From<br><input type="date" id="avail-from" style="padding:7px 10px;border-radius:10px;border:1px solid rgba(128,128,128,.4);background:transparent;color:inherit;font:inherit;"></label><label style="font-size:12.5px;font-weight:700;">To<br><input type="date" id="avail-to" style="padding:7px 10px;border-radius:10px;border:1px solid rgba(128,128,128,.4);background:transparent;color:inherit;font:inherit;"></label><label style="font-size:12.5px;font-weight:700;flex:1 1 140px;">Note (optional)<br><input type="text" id="avail-note" maxlength="80" style="width:100%;box-sizing:border-box;padding:7px 10px;border-radius:10px;border:1px solid rgba(128,128,128,.4);background:transparent;color:inherit;font:inherit;"></label><button type="submit" class="tba-fbtn">Block these dates</button></form><p class="no-links" style="margin-top:6px;">Brands see when you are booked. Dates in the past disappear on their own.</p>' : '') + '</div>';
+  }
+
+  function renderPortfolioSection(user) {
+    var list = tbaGetPortfolio(user.username);
+    if (!list.length && !user.isYou) return '';
+    return '<div class="profile-mediakit-section profile-portfolio-section"><h3>Past work</h3>' + (list.length ? '<ul class="portfolio-list" style="list-style:none;padding:0;margin:0;">' + list.map(function (w) {
+      var href = safeHref(w.link);
+      return '<li style="padding:10px 0;border-top:1px solid rgba(128,128,128,.2);"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;"><strong style="flex:1 1 200px;">' + escapeHtml(w.title) + (w.brand ? ' <span style="font-weight:400;opacity:.75;">for ' + escapeHtml(w.brand) + '</span>' : '') + (w.year ? ' <span style="font-weight:400;opacity:.6;">(' + escapeHtml(w.year) + ')</span>' : '') + '</strong>' +
+        (href ? '<a href="' + escapeHtml(href) + '" target="_blank" rel="noopener noreferrer nofollow">View</a>' : '') + (user.isYou ? '<button type="button" class="tba-fbtn" data-work-del="' + escapeHtml(w.id) + '" aria-label="Remove ' + escapeHtml(w.title) + '" style="padding:2px 10px;">✕</button>' : '') + '</div>' +
+        (w.result ? '<div style="opacity:.8;font-size:14px;">' + escapeHtml(w.result) + '</div>' : '') + '</li>';
+    }).join('') + '</ul>' : '<p class="no-links">Add campaigns you have worked on, and what they achieved. Brands look at this before they message you.</p>') +
+      (user.isYou && list.length < 12 ? '<form id="work-form" style="display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));margin-top:10px;"><input type="text" id="work-title" maxlength="90" placeholder="What was it? (required)" aria-label="Title" style="padding:9px 12px;border-radius:10px;border:1px solid rgba(128,128,128,.4);background:transparent;color:inherit;font:inherit;"><input type="text" id="work-brand" maxlength="60" placeholder="Brand" aria-label="Brand" style="padding:9px 12px;border-radius:10px;border:1px solid rgba(128,128,128,.4);background:transparent;color:inherit;font:inherit;"><input type="text" id="work-result" maxlength="200" placeholder="Result, like 1M views" aria-label="Result" style="padding:9px 12px;border-radius:10px;border:1px solid rgba(128,128,128,.4);background:transparent;color:inherit;font:inherit;"><input type="text" id="work-year" maxlength="4" inputmode="numeric" placeholder="Year" aria-label="Year" style="padding:9px 12px;border-radius:10px;border:1px solid rgba(128,128,128,.4);background:transparent;color:inherit;font:inherit;"><input type="url" id="work-link" maxlength="300" placeholder="Link (optional)" aria-label="Link" style="padding:9px 12px;border-radius:10px;border:1px solid rgba(128,128,128,.4);background:transparent;color:inherit;font:inherit;"><button type="submit" class="tba-fbtn primary">Add</button></form>' : '') + '</div>';
+  }
+
+  function renderChannelsSection(user) {
+    if (user.role !== 'influencer') return '';
+    var confirmed = tbaGetConfirmedChannels(user.username);
+    var chips = confirmed.map(function (c) { var h = safeHref(c.url); return '<span class="tba-trust-chip good">✓ ' + escapeHtml(TBA_PLATFORM_NAMES[c.platform] || c.platform) + ' channel verified' + (h ? ' · <a href="' + escapeHtml(h) + '" target="_blank" rel="noopener noreferrer nofollow">open</a>' : '') + '</span>'; }).join(' ');
+    if (!user.isYou) return confirmed.length ? '<div class="profile-mediakit-section profile-channels-section"><h3>Verified channels</h3><div class="tba-trust" style="justify-content:flex-start;">' + chips + '</div></div>' : '';
+    if (!window.__TBA_SERVER) return '';
+    var mine = tbaGetMyChannelRequests();
+    return '<div class="profile-mediakit-section profile-channels-section"><h3>Verified channels</h3>' +
+      '<p class="no-links" style="margin:0 0 8px;">Show brands that the channels on your profile are really yours. Add the link, put the code we give you in that channel\'s bio or description, and the team will check it and confirm.</p>' +
+      (mine.length ? '<ul style="list-style:none;padding:0;margin:0 0 10px;">' + mine.map(function (r) {
+        return '<li style="padding:8px 0;border-top:1px solid rgba(128,128,128,.2);display:flex;gap:8px;flex-wrap:wrap;align-items:center;"><span style="flex:1 1 240px;"><strong>' + escapeHtml(TBA_PLATFORM_NAMES[r.platform] || r.platform) + '</strong> <span class="tba-trust-chip ' + (r.status === 'confirmed' ? 'good' : 'muted') + '">' + (r.status === 'confirmed' ? 'Verified' : r.status === 'pending' ? 'Waiting for the team' : 'Not confirmed') + '</span><br><span style="font-size:12.5px;opacity:.75;word-break:break-all;">' + escapeHtml(r.url) + '</span>' +
+          (r.status === 'pending' ? '<br><span style="font-size:13px;">Put this code in your bio or description: <b class="code" style="font-family:monospace;font-size:15px;">' + escapeHtml(r.code || '') + '</b></span>' : '') + (r.status === 'rejected' ? '<br><span style="font-size:13px;">We couldn\'t find the code on that page. Check it is visible, then try again.</span>' : '') + '</span>' +
+          '<button type="button" class="tba-fbtn" data-chan-del="' + escapeHtml(r.id) + '" style="padding:3px 12px;font-size:12px;">' + (r.status === 'confirmed' ? 'Remove' : 'Cancel') + '</button></li>';
+      }).join('') + '</ul>' : '') +
+      '<form id="chan-form" style="display:flex;gap:8px;flex-wrap:wrap;"><select id="chan-platform" aria-label="Platform" style="padding:9px 12px;border-radius:10px;border:1px solid rgba(128,128,128,.4);background:transparent;color:inherit;font:inherit;">' + Object.keys(TBA_PLATFORM_NAMES).map(function (k) { return '<option value="' + k + '">' + TBA_PLATFORM_NAMES[k] + '</option>'; }).join('') + '</select><input type="url" id="chan-url" maxlength="200" placeholder="Link to your channel or profile" aria-label="Channel link" style="flex:1 1 240px;padding:9px 12px;border-radius:10px;border:1px solid rgba(128,128,128,.4);background:transparent;color:inherit;font:inherit;"><button type="submit" class="tba-fbtn primary">Get my code</button></form><p class="settings-msg" id="chan-msg" hidden></p></div>';
+  }
+
+  function wireProfileExtras(user) {
+    if (!user.isYou) return;
+    var af = document.getElementById('avail-form');
+    if (af) af.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var from = document.getElementById('avail-from').value, to = document.getElementById('avail-to').value;
+      if (!from || !to || from > to) { tbaShowToast('Choose a start date and an end date that is the same or later', 'error'); return; }
+      var a = tbaGetAvailability(user.username); if (a.busy.length >= 40) { tbaShowToast('That is the limit of 40 blocked ranges', 'error'); return; }
+      a.busy.push({ id: 'av_' + Date.now().toString(36), from: from, to: to, note: document.getElementById('avail-note').value.trim().slice(0, 80) });
+      tbaSaveAvailability(a); render(); tbaShowToast('Dates blocked', 'success');
+    });
+    content.querySelectorAll('[data-avail-del]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var id = b.getAttribute('data-avail-del'), before = tbaGetAvailability(user.username), snap = before.busy.find(function (x) { return x.id === id; });
+        tbaUndoable({ message: 'Dates removed', apply: function () { before.busy = before.busy.filter(function (x) { return x.id !== id; }); tbaSaveAvailability(before); render(); }, undo: function () { var a2 = tbaGetAvailability(user.username); if (snap) a2.busy.push(snap); tbaSaveAvailability(a2); render(); } });
+      });
+    });
+    var wf = document.getElementById('work-form');
+    if (wf) wf.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var title = document.getElementById('work-title').value.trim(); if (!title) { tbaShowToast('Say what the work was', 'error'); return; }
+      var link = document.getElementById('work-link').value.trim(); if (link && !/^https?:\/\//i.test(link)) { tbaShowToast('Links must start with http:// or https://', 'error'); return; }
+      var l = tbaGetPortfolio(user.username); l.push({ id: 'pw_' + Date.now().toString(36), title: title, brand: document.getElementById('work-brand').value.trim(), result: document.getElementById('work-result').value.trim(), year: document.getElementById('work-year').value.trim().replace(/\D/g, '').slice(0, 4), link: link });
+      tbaSavePortfolio(l); render(); tbaShowToast('Added to your past work', 'success');
+    });
+    content.querySelectorAll('[data-work-del]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var id = b.getAttribute('data-work-del'), cur = tbaGetPortfolio(user.username), at = cur.findIndex(function (x) { return x.id === id; }), snap = cur[at];
+        tbaUndoable({ message: 'Removed from your past work', apply: function () { tbaSavePortfolio(cur.filter(function (x) { return x.id !== id; })); render(); }, undo: function () { var l2 = tbaGetPortfolio(user.username); if (snap) l2.splice(Math.min(at, l2.length), 0, snap); tbaSavePortfolio(l2); render(); } });
+      });
+    });
+    var cf = document.getElementById('chan-form');
+    if (cf) cf.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var msg = document.getElementById('chan-msg'); msg.hidden = true;
+      var platform = document.getElementById('chan-platform').value, url = document.getElementById('chan-url').value.trim();
+      tbaApi('/api/social/request', { platform: platform, url: url }).then(function (r) {
+        if (r.status === 200) {
+          var list = tbaGetMyChannelRequests().filter(function (x) { return !(x.platform === platform && x.status === 'rejected'); }); list.push({ id: r.json.id, platform: platform, url: url, code: r.json.code, status: 'pending' });
+          window.tbaServerMerge({ tba_my_social: JSON.stringify(list) }); render(); tbaShowToast('Now put the code in that channel\'s bio or description', 'success');
+        } else { msg.textContent = r.json && r.json.error === 'already-requested' ? 'You already have a request for that platform.' : r.json && r.json.error === 'invalid-url' ? 'That doesn\'t look like a link to a ' + (TBA_PLATFORM_NAMES[platform] || 'channel') + ' profile. Use the full https:// address.' : r.status === 429 ? 'Too many tries. Please wait a while.' : 'Couldn\'t start that. Try again later.'; msg.className = 'settings-msg bad'; msg.hidden = false; }
+      });
+    });
+    content.querySelectorAll('[data-chan-del]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var id = b.getAttribute('data-chan-del');
+        tbaApi('/api/social/remove', { id: id }).then(function () { window.tbaServerMerge({ tba_my_social: JSON.stringify(tbaGetMyChannelRequests().filter(function (x) { return x.id !== id; })) }); render(); });
+      });
+    });
   }
 
   // Rate card, past partners, and audience — what a business wants to
@@ -547,6 +644,9 @@
       '</div>' +
       renderNetworkSection(user) +
       renderMediaKitSection(user) +
+      renderAvailabilitySection(user) +
+      renderChannelsSection(user) +
+      renderPortfolioSection(user) +
       renderBrandSection(user) +
       renderVideosSection(user) +
       renderReviewsSection(user) +
@@ -559,6 +659,7 @@
     document.getElementById('share-btn').addEventListener('click', function () {
       tbaShareLink(tbaBuildShareUrl('profile.html', '?u=' + encodeURIComponent(user.username)), user.name + ' on THE INTROductory');
     });
+    wireProfileExtras(user);
     var favBtn = document.getElementById('fav-btn');
     if (favBtn) {
       favBtn.addEventListener('click', function () {

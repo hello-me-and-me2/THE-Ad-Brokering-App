@@ -70,7 +70,7 @@ function createMessages({ db, limiter, readGlobal, isBlocked, getPrivacy }) {
     });
   }
 
-  function send(me, to, message, contractCheck) {
+  function send(me, to, message, contractCheck, by) {
     if (!account(to)) return { status: 404, error: 'not-found' };
     const real = account(to).username;
     const body = cleanMessage(message);
@@ -79,6 +79,7 @@ function createMessages({ db, limiter, readGlobal, isBlocked, getPrivacy }) {
     if (!c || c.state !== 'active') return { status: 403, error: 'not-connected' };
     if (isBlocked(real, me) || isBlocked(me, real) || suspended(real)) return { status: 403, error: 'unavailable' };
     if (body.type === 'contract' && !contractCheck(body.contractId, real)) return { status: 400, error: 'invalid-contract' };
+    if (by) body.by = String(by).slice(0, 60); // a teammate sent this on behalf of the account
     if (!limiter.hit('msgsend:' + me.toLowerCase(), 60, 60000).ok) return { status: 429, error: 'rate-limited' };
     const info = db.prepare('INSERT INTO messages (pair, sender, body, created_at) VALUES (?,?,?,?)').run(c.pair, me, JSON.stringify(body), Date.now());
     return { status: 200, id: Number(info.lastInsertRowid) };
