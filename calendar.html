@@ -17,6 +17,7 @@
 <link rel="stylesheet" href="assets/videos.css">
 <link rel="stylesheet" href="assets/calendar.css">
 <script src="assets/users-data.js"></script>
+<script src="assets/features.js"></script>
 </head>
 <body>
 
@@ -68,6 +69,7 @@
     <h2 id="cal-title"></h2>
     <button type="button" class="cal-nav-btn" id="cal-next" aria-label="Next month">&rarr;</button>
     <button type="button" class="cal-today-btn" id="cal-today">Today</button>
+    <button type="button" class="tba-fbtn" id="cal-export-all" style="margin-left:auto;">Add all upcoming to my calendar</button>
   </div>
 
   <div class="cal-grid" id="cal-grid" role="grid"></div>
@@ -145,8 +147,20 @@
     var d = new Date(selectedKey + 'T12:00:00');
     document.getElementById('cal-detail').innerHTML =
       '<h2>' + d.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' }) + '</h2>' +
-      (list.length ? list.map(eventRowHtml).join('') : '<p class="cal-none">Nothing scheduled.</p>');
+      (list.length ? list.map(function (e, i) {
+        return '<div class="cal-event-wrap" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">' + eventRowHtml(e) +
+          '<button type="button" class="tba-fbtn" data-ics="' + i + '" style="padding:4px 12px;font-size:12px;">Add to calendar</button>' +
+          '<a class="tba-fbtn" style="padding:4px 12px;font-size:12px;text-decoration:none;" target="_blank" rel="noopener noreferrer" href="' + escapeHtml(tbaGoogleCalendarUrl(e)) + '">Google Calendar</a></div>';
+      }).join('') : '<p class="cal-none">Nothing scheduled.</p>');
+    document.querySelectorAll('[data-ics]').forEach(function (b) {
+      b.addEventListener('click', function () { var e = list[+b.getAttribute('data-ics')]; tbaDownloadIcs([{ date: e.date, title: e.title, description: 'From THE INTROductory' }], 'event.ics'); });
+    });
   }
+
+  document.getElementById('cal-export-all').addEventListener('click', function () {
+    var upcoming = events.filter(function (e) { return e.date >= todayKey; }).map(function (e) { return { date: e.date, title: e.title, description: 'From THE INTROductory' }; });
+    tbaDownloadIcs(upcoming, 'introductory-calendar.ics');
+  });
 
   function renderAgenda() {
     var upcoming = events.filter(function (e) { return e.date >= todayKey; }).slice(0, 12);

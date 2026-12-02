@@ -16,6 +16,7 @@
 <link rel="stylesheet" href="assets/profile.css">
 <link rel="stylesheet" href="assets/settings.css">
 <script src="assets/users-data.js"></script>
+<script src="assets/features.js"></script>
 </head>
 <body>
 
@@ -81,6 +82,12 @@
       <h2>Notifications</h2>
       <p class="settings-help">Choose what shows up in your notification bell.</p>
       <div id="notif-prefs"></div>
+    </section>
+
+    <section class="settings-card" id="chat-privacy-card">
+      <h2>Chat privacy</h2>
+      <p class="settings-help">These work both ways: if you turn one off, you stop seeing it from other people too.</p>
+      <div id="chat-privacy"></div>
     </section>
 
     <section class="settings-card">
@@ -182,6 +189,22 @@
       });
     });
   }
+
+  // Chat privacy: "Seen" marks and "is typing…"
+  function chatPrivacy() { try { var p = JSON.parse(localStorage.getItem(tbaAccountKey('tba_privacy')) || '{}') || {}; return { receipts: p.receipts !== false, typing: p.typing !== false }; } catch (e) { return { receipts: true, typing: true }; } }
+  (function renderChatPrivacy() {
+    var p = chatPrivacy();
+    document.getElementById('chat-privacy').innerHTML =
+      '<label class="settings-toggle"><input type="checkbox" data-priv="receipts"' + (p.receipts ? ' checked' : '') + '><span>Show when I\'ve read a message ("Seen")</span></label>' +
+      '<label class="settings-toggle"><input type="checkbox" data-priv="typing"' + (p.typing ? ' checked' : '') + '><span>Show when I\'m typing</span></label>';
+    document.querySelectorAll('[data-priv]').forEach(function (box) {
+      box.addEventListener('change', function () {
+        var cur = chatPrivacy(); cur[box.getAttribute('data-priv')] = box.checked;
+        localStorage.setItem(tbaAccountKey('tba_privacy'), JSON.stringify(cur));
+        tbaShowToast('Saved');
+      });
+    });
+  })();
 
   function renderPrefs() {
     var prefs = tbaGetNotifPrefs();

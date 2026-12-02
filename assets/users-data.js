@@ -714,11 +714,11 @@ function tbaGetSentRequests() {
   }
 }
 
-function tbaAddSentRequest(username) {
+function tbaAddSentRequest(username, note) {
   if (TBA_REAL_MSG) {
     var me = localStorage.getItem('tba_username');
     if (!tbaMsgState.convos.some(function (c) { return c.with.toLowerCase() === username.toLowerCase(); })) tbaMsgState.convos.push({ with: username, state: 'pending', requester: me });
-    tbaMsgApi('/api/messages/request', { to: username, text: '' }).then(function (r) {
+    tbaMsgApi('/api/messages/request', { to: username, text: String(note || '').slice(0, 500) }).then(function (r) {
       if (r.status !== 200) {
         tbaMsgState.convos = tbaMsgState.convos.filter(function (c) { return c.with.toLowerCase() !== username.toLowerCase(); });
         tbaShowToast(r.json && r.json.error === 'not-a-member' ? 'That\'s a demo profile — it can\'t receive messages.' : r.status === 429 ? 'Too many requests — try again later.' : 'That person isn\'t available to message.', 'error');
@@ -822,7 +822,7 @@ function tbaMsgIngest(payload) {
   (payload.convos || []).forEach(function (c) {
     var i = tbaMsgState.convos.findIndex(function (x) { return x.with.toLowerCase() === c.with.toLowerCase(); });
     if (i === -1) { tbaMsgState.convos.push(c); changed = true; }
-    else if (tbaMsgState.convos[i].state !== c.state) { tbaMsgState.convos[i] = c; changed = true; }
+    else if (tbaMsgState.convos[i].state !== c.state || tbaMsgState.convos[i].peerRead !== c.peerRead || tbaMsgState.convos[i].typing !== c.typing) { tbaMsgState.convos[i] = c; changed = true; }
   });
   (payload.messages || []).forEach(function (m) {
     var key = m.with.toLowerCase();
@@ -861,7 +861,9 @@ function tbaMsgPoll() {
 }
 if (TBA_REAL_MSG) {
   tbaMsgIngest(window.__TBA_MSG);
-  setInterval(function () { if (!document.hidden) tbaMsgPoll(); }, 4000);
+  (function loop() {
+    setTimeout(function () { if (!document.hidden) tbaMsgPoll(); loop(); }, window.TBA_MSG_POLL_MS || 4000);
+  })();
   document.addEventListener('visibilitychange', function () { if (!document.hidden) tbaMsgPoll(); });
 }
 
@@ -877,7 +879,7 @@ function tbaDeriveThreadStatus(messages) {
 
 function tbaGetMyThreads() {
   if (!TBA_REAL_MSG) return TBA_MY_THREADS_SEED;
-  return tbaMsgState.convos.filter(function (c) { return c.state === 'active'; }).map(function (c) {
+  return tbaMsgState.convos.filter(function (c) { return c.state === 'active' && !tbaIsBlockedByMe(c.with); }).map(function (c) {
     var u = tbaGetUserByUsername(c.with);
     var name = u ? u.name : c.with;
     var msgs = tbaMsgState.messages[c.with.toLowerCase()] || [];
@@ -899,7 +901,7 @@ function tbaGetMyThreads() {
 function tbaGetIncomingMessageRequests() {
   if (!TBA_REAL_MSG) return [];
   var me = (localStorage.getItem('tba_username') || '').toLowerCase();
-  return tbaMsgState.convos.filter(function (c) { return c.state === 'pending' && c.requester.toLowerCase() !== me; }).map(function (c) {
+  return tbaMsgState.convos.filter(function (c) { return c.state === 'pending' && c.requester.toLowerCase() !== me && !tbaIsBlockedByMe(c.with); }).map(function (c) {
     var first = (tbaMsgState.messages[c.with.toLowerCase()] || [])[0];
     return { username: c.with, note: first && first.text ? first.text : '' };
   });
@@ -2315,7 +2317,9 @@ function tbaFilterDirectory(users, filters) {
   var result = users.filter(function (u) {
     var roleOk = !filters.role || filters.role === 'all' ||
       (filters.role === 'saved' ? tbaIsFavorite(u.username) : u.role === filters.role);
-    var searchOk = term === '' || u.username.toLowerCase().indexOf(term) !== -1;
+    var searchOk = term === '' || term.split(/\s+/).every(function (w) {
+      return (u.username + ' ' + (u.name || '') + ' ' + (u.niche || '') + ' ' + (u.bio || '')).toLowerCase().indexOf(w) !== -1;
+    });
     var nicheOk = !filters.niche || filters.niche === 'all' || u.niche === filters.niche;
     var openOk = !filters.openToWork || !!u.openToWork;
     var followersOk = !range || ((u.followers || 0) >= range[0] && (u.followers || 0) <= range[1]);
@@ -2331,6 +2335,13 @@ function tbaFilterDirectory(users, filters) {
     });
   } else if (filters.sort === 'followers') {
     result.sort(function (a, b) { return (b.followers || 0) - (a.followers || 0); });
+  } else if (filters.sort === 'az') {
+    result.sort(function (a, b) { return String(a.name || a.username).localeCompare(String(b.name || b.username)); });
+  } else if (filters.sort === 'replies') {
+    // quickest responders first; people with no reply history yet go last
+    var map = {}; try { map = JSON.parse(localStorage.getItem('tba_trust') || '{}') || {}; } catch (e) { map = {}; }
+    var rh = function (u) { var k = Object.keys(map).find(function (x) { return x.toLowerCase() === u.username.toLowerCase(); }); var v = k ? map[k].replyHours : null; return v == null ? Infinity : v; };
+    result.sort(function (a, b) { return rh(a) - rh(b); });
   }
   return result;
 }
@@ -3352,6 +3363,12 @@ function tbaGetProfileChecklist() {
       href: 'videos.html#outreach'
     });
   }
+  // Everyday first steps
+  if (window.__TBA_SERVER) {
+    items.push({ label: 'Confirm your email address', done: localStorage.getItem('tba_email_verified_' + (me || '').toLowerCase()) === '1', href: 'settings.html' });
+  }
+  items.push({ label: 'Send your first message request', done: tbaGetSentRequests().length > 0 || tbaGetMyThreads().length > 0, href: 'network.html' });
+  items.push({ label: 'Make your first connection', done: tbaGetMyNetwork().length > 0 || tbaGetSentNetworkRequests().length > 0, href: 'network.html' });
   return items;
 }
 
@@ -4730,7 +4747,8 @@ function tbaEnsureButtonPressStyles() {
     'button', '.auth-tab', '.role-option', '.theme-toggle-standalone', '[role="button"]',
     'a.admin-btn', 'a.share-btn', 'a.nav-logout', 'a.signout', 'a.admin-back-link', 'a.contracts-back',
     'nav.main-nav a', '.admin-header nav a', 'a.brand', 'a.diagram-node', 'a.admin-tab', 'a.admin-table-link',
-    'a.l-btn', '.l-nav a', 'a.l-brand'
+    'a.l-btn', '.l-nav a', 'a.l-brand',
+    '.tba-fbtn', '.tba-chip', '.tba-fab', '.tba-menu-item', '.tba-toast-undo'
   ];
   var bigger = [
     '.btn-submit', '.notfound-btn', 'a.notfound-btn', 'a.btn-primary',

@@ -16,6 +16,7 @@
 <link rel="stylesheet" href="assets/profile.css">
 <link rel="stylesheet" href="assets/settings.css">
 <script src="assets/users-data.js"></script>
+<script src="assets/features.js"></script>
 </head>
 <body>
 
@@ -53,21 +54,23 @@
     <p class="settings-lede">Quick answers, and a way to reach us.</p>
 
     <section class="settings-card">
-      <h2>Common questions</h2>
-      <div class="faq">
-        <details><summary>How do deals work here?</summary><p>Find someone in The Network or Outreach, send a request to message, then negotiate in Messaging &amp; Negotiation. Send offers and counter-offers, accept one, and draft a contract from the accepted terms. Drafts can't be signed here and aren't legally binding — download one, have a lawyer review it, and sign outside the app.</p></details>
-        <details><summary>Does THE INTROductory handle payments?</summary><p>No. Payment happens between you and the other party. You can mark an agreed contract as paid so you have a record, but no money moves through the app.</p></details>
-        <details><summary>How many videos can I post?</summary><p>Creator accounts get three video slots, each long-form or short-form. Add a link to a YouTube, Vimeo, or TikTok video, or a direct video file, in the Outreach tab.</p></details>
-        <details><summary>What's the difference between Business Outreach and Campaign Briefs?</summary><p>Outreach posts are open invitations — sponsorship calls, events, networking — where people tap "I'm in". A campaign brief is a specific job with a budget and deliverables, and creators apply with a pitch that the business accepts or declines.</p></details>
-        <details><summary>How do I get verified?</summary><p>Apply from your Profile with a short reason. An admin reviews it, and you'll get a notification with the decision.</p></details>
-        <details><summary>How do I report or block someone?</summary><p>Open their profile (or the video or post) and use Report or Block. Reports go to an admin. Blocking hides you and them from each other.</p></details>
-        <details><summary>Are electronic signatures legally binding?</summary><p>This app is not legal advice, and signing a contract here does not by itself make it legally binding. Talk to a lawyer for anything important. See the <a href="terms.html">Terms</a>.</p></details>
-        <details><summary>How do I delete my account or download my data?</summary><p>Both are in <a href="settings.html">Settings</a>.</p></details>
-      </div>
+      <h2>Search the help centre</h2>
+      <label class="help-search" style="display:block;">
+        <span class="sr-only" style="position:absolute;left:-9999px;">Search help</span>
+        <input type="search" id="help-search" placeholder="Try: sign a contract, forgot password, block someone…" autocomplete="off" style="width:100%;box-sizing:border-box;padding:11px 14px;border-radius:999px;border:1px solid rgba(128,128,128,.4);background:transparent;color:inherit;font:inherit;">
+      </label>
+      <p class="settings-help" id="help-count" role="status" aria-live="polite" style="margin:8px 0 0;"></p>
     </section>
 
-    <section class="settings-card">
-      <h2>Contact support</h2>
+    <div id="faq-root"></div>
+
+    <section class="settings-card" id="faq-none" hidden>
+      <h2>No match</h2>
+      <p class="settings-help">We couldn't find an answer for that. Try different words, or <a href="#contact">send us a message</a>.</p>
+    </section>
+
+    <section class="settings-card" id="contact-card">
+      <h2 id="contact">Contact support</h2>
       <p class="settings-help">You can also email us at <a data-op="email-link" href="mailto:andre.jacob.anderson@gmail.com">andre.jacob.anderson@gmail.com</a>.</p>
       <p class="settings-help">Tell us what's going on and we'll get back to you by email.</p>
       <form id="support-form" class="settings-form" novalidate>
@@ -98,6 +101,28 @@
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
     });
   }
+
+  // The answers live in assets/features.js so the help assistant gives the same ones.
+  var faqRoot = document.getElementById('faq-root');
+  function renderFaq(query) {
+    var q = (query || '').trim();
+    var list;
+    if (q) { list = tbaFaqSearch(q).filter(function (x) { return x.score >= 2; }).map(function (x) { return x.f; }); }
+    else list = TBA_FAQ;
+    var cats = [];
+    list.forEach(function (f) { if (cats.indexOf(f.cat) === -1) cats.push(f.cat); });
+    faqRoot.innerHTML = cats.map(function (cat) {
+      return '<section class="settings-card"><h2>' + escapeHtml(cat) + '</h2><div class="faq">' +
+        list.filter(function (f) { return f.cat === cat; }).map(function (f) {
+          return '<details' + (q ? ' open' : '') + '><summary>' + escapeHtml(f.q) + '</summary><p>' + tbaFaqHtml(f.a) + '</p></details>';
+        }).join('') + '</div></section>';
+    }).join('');
+    document.getElementById('faq-none').hidden = !(q && list.length === 0);
+    document.getElementById('help-count').textContent = q ? (list.length + (list.length === 1 ? ' answer' : ' answers') + ' found') : TBA_FAQ.length + ' answers';
+  }
+  document.getElementById('help-search').addEventListener('input', function () { renderFaq(this.value); });
+  renderFaq('');
+  if (location.hash && location.hash !== '#contact') { /* leave other anchors alone */ }
 
   var topicSelect = document.getElementById('support-topic');
   Object.keys(TBA_SUPPORT_TOPICS).forEach(function (k) {

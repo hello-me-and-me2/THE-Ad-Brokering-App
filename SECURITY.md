@@ -56,6 +56,10 @@ Also: CSRF (same-origin check + custom header + per-session token), HttpOnly/Sam
 
 Real one-to-one messaging runs through the server (`server/messages.js`). A conversation starts as a request the other person must accept; declines are silent, blocked/suspended/unknown users all get the same "unavailable" answer, and requests (20/hour) and messages (60/minute) are rate limited. Messages are validated and length-capped, rendered as text only (never HTML), visible only to the two people in them (admins can't read them), and deleted with the account. A contract can only be linked by its owner, and the other person gets a read-only copy. Messages are not end-to-end encrypted.
 
+## Chat signals, trust numbers and the help assistant
+
+"Seen" marks and "is typing…" only flow when **both** people have them switched on (Settings → Chat privacy); typing is never stored and a read mark can only move forward, up to messages that really exist. Public trust numbers (member since, deals agreed, typical reply speed) are computed from real activity and need at least 3 replies before any reply speed is shown. The help assistant is a fixed library of answers with no AI and no access to accounts or messages; questions it can't answer are recorded (first 120 characters, no name) in the audit log as `help-miss` so the help centre can be improved.
+
 ## Network, legal pages and data handling
 
 Connections ("The Network") need both people to agree through the server, and each person's list is written only by the server. The Terms and Privacy Policy describe the real system; the operator name, contact email, postal address and governing law shown in them (and used for support/report alert emails) come from `OPERATOR_NAME`, `CONTACT_EMAIL`, `OPERATOR_ADDRESS` and `GOVERNING_LAW`. Production refuses to start without the first two. Security records are deleted after 12 months, expired sessions and links are cleaned up every 6 hours, and Settings → Download my data exports everything the server holds about the person. Have a lawyer review the Terms and Privacy Policy before launch.

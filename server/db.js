@@ -73,6 +73,12 @@ function openDb(config) {
       created_at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS messages_pair ON messages(pair, id);
+    CREATE TABLE IF NOT EXISTS reads (
+      pair TEXT NOT NULL,
+      username TEXT NOT NULL COLLATE NOCASE,
+      last_id INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (pair, username)
+    );
     CREATE TABLE IF NOT EXISTS net (
       pair TEXT PRIMARY KEY,
       a TEXT NOT NULL COLLATE NOCASE,

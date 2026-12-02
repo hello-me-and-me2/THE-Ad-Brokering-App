@@ -15,6 +15,7 @@
 <link rel="apple-touch-icon" href="assets/icon-180.png">
 <link rel="stylesheet" href="assets/home.css">
 <script src="assets/users-data.js"></script>
+<script src="assets/features.js"></script>
 </head>
 <body>
 
@@ -70,6 +71,7 @@
       <div>
         <h2>Finish setting up your profile</h2>
         <p id="checklist-progress-text"></p>
+        <p id="checklist-next" style="margin:6px 0 0;font-weight:600;"></p>
       </div>
       <button type="button" class="checklist-hide" id="checklist-hide-btn">Hide</button>
     </div>
@@ -272,6 +274,8 @@
   if (checklistDone < checklist.length && !tbaIsChecklistDismissed()) {
     document.getElementById('checklist-panel').hidden = false;
     document.getElementById('checklist-progress-text').textContent = checklistDone + ' of ' + checklist.length + ' done';
+    var nextStep = checklist.filter(function (i) { return !i.done; })[0];
+    document.getElementById('checklist-next').innerHTML = nextStep ? 'Next step: <a href="' + nextStep.href + '">' + nextStep.label + ' &rarr;</a>' : '';
     document.getElementById('checklist-bar-fill').style.width = Math.round((checklistDone / checklist.length) * 100) + '%';
     document.getElementById('checklist-items').innerHTML = checklist.map(function (i) {
       return '<li class="' + (i.done ? 'done' : '') + '">' +
@@ -467,13 +471,14 @@
       btn.textContent = 'Request to Message';
     }
     btn.addEventListener('click', function () {
-      tbaAddSentRequest(u.username);
-      sentRequests = tbaGetSentRequests();
-      btn.textContent = 'Request Sent';
-      btn.classList.add('sent');
-      btn.disabled = true;
-      document.getElementById('requests-sent-stat').textContent = sentRequests.length;
-      document.getElementById('requests-sent-delta').textContent = sentRequests.length + ' pending reply';
+      tbaRequestToMessage(u.username, function () {
+        sentRequests = tbaGetSentRequests();
+        btn.textContent = 'Request Sent';
+        btn.classList.add('sent');
+        btn.disabled = true;
+        document.getElementById('requests-sent-stat').textContent = sentRequests.length;
+        document.getElementById('requests-sent-delta').textContent = sentRequests.length + ' pending reply';
+      });
     });
     card.appendChild(btn);
 

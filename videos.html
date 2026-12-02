@@ -16,6 +16,7 @@
 <link rel="stylesheet" href="assets/network.css">
 <link rel="stylesheet" href="assets/videos.css">
 <script src="assets/users-data.js"></script>
+<script src="assets/features.js"></script>
 </head>
 <body>
 
@@ -282,9 +283,17 @@
 
     el.querySelectorAll('[data-remove]').forEach(function (b) {
       b.addEventListener('click', function () {
-        tbaRemoveMyVideo(b.getAttribute('data-remove'));
-        tbaShowToast('Video removed');
-        renderVideosTab();
+        var vid = b.getAttribute('data-remove');
+        var before = tbaGetMyVideos(), at = before.findIndex(function (x) { return x.id === vid; }), item = before[at];
+        tbaUndoable({
+          message: 'Video removed',
+          apply: function () { tbaRemoveMyVideo(vid); renderVideosTab(); },
+          undo: function () {
+            if (!item) return;
+            var cur = tbaGetMyVideos(); cur.splice(Math.min(at, cur.length), 0, item);
+            localStorage.setItem(tbaAccountKey('tba_videos'), JSON.stringify(cur)); renderVideosTab();
+          }
+        });
       });
     });
   }
@@ -428,9 +437,19 @@
 
     el.querySelectorAll('[data-delete-post]').forEach(function (b) {
       b.addEventListener('click', function () {
-        tbaDeleteOutreachPost(b.getAttribute('data-delete-post'));
-        tbaShowToast('Post deleted');
-        renderOutreachTab();
+        var pid = b.getAttribute('data-delete-post'), me0 = localStorage.getItem('tba_username');
+        var all0; try { all0 = JSON.parse(localStorage.getItem('tba_outreach') || '[]'); } catch (e) { all0 = []; }
+        var snap = all0.find(function (p) { return p.id === pid && p.author === me0; });
+        tbaUndoable({
+          message: 'Post deleted',
+          apply: function () { tbaDeleteOutreachPost(pid); renderOutreachTab(); },
+          undo: function () {
+            if (!snap) return;
+            var cur; try { cur = JSON.parse(localStorage.getItem('tba_outreach') || '[]'); } catch (e) { cur = []; }
+            if (!cur.some(function (p) { return p.id === pid; })) cur.push(snap);
+            localStorage.setItem('tba_outreach', JSON.stringify(cur)); renderOutreachTab();
+          }
+        });
       });
     });
   }
@@ -608,9 +627,19 @@
     });
     el.querySelectorAll('[data-delete-brief]').forEach(function (b) {
       b.addEventListener('click', function () {
-        tbaDeleteBrief(b.getAttribute('data-delete-brief'));
-        tbaShowToast('Brief deleted');
-        renderBriefsTab();
+        var bid = b.getAttribute('data-delete-brief'), me1 = localStorage.getItem('tba_username');
+        var all1; try { all1 = JSON.parse(localStorage.getItem('tba_briefs') || '[]'); } catch (e) { all1 = []; }
+        var snapB = all1.find(function (x) { return x.id === bid && x.author === me1; });
+        tbaUndoable({
+          message: 'Brief deleted',
+          apply: function () { tbaDeleteBrief(bid); renderBriefsTab(); },
+          undo: function () {
+            if (!snapB) return;
+            var cur; try { cur = JSON.parse(localStorage.getItem('tba_briefs') || '[]'); } catch (e) { cur = []; }
+            if (!cur.some(function (x) { return x.id === bid; })) cur.push(snapB);
+            localStorage.setItem('tba_briefs', JSON.stringify(cur)); renderBriefsTab();
+          }
+        });
       });
     });
     el.querySelectorAll('[data-share-brief]').forEach(function (b) {

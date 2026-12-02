@@ -28,7 +28,9 @@ function cleanMessage(m) {
   return null;
 }
 
-function createMessages({ db, limiter, readGlobal, isBlocked }) {
+function createMessages({ db, limiter, readGlobal, isBlocked, getPrivacy }) {
+  const typingAt = new Map(); // 'pair|user' -> time of their last keystroke (kept in memory only)
+  const priv = (u) => Object.assign({ receipts: true, typing: true }, getPrivacy ? getPrivacy(u) : {});
   const account = (u) => db.prepare('SELECT username FROM accounts WHERE username = ?').get(u);
   const convo = (a, b) => db.prepare('SELECT * FROM convos WHERE pair = ?').get(pairKey(a, b));
 
@@ -82,6 +84,26 @@ function createMessages({ db, limiter, readGlobal, isBlocked }) {
     return { status: 200, id: Number(info.lastInsertRowid) };
   }
 
+  // Marks everything up to `upTo` in a conversation as read by me.
+  function markRead(me, other, upTo) {
+    const o = account(other); const c = o && convo(me, o.username);
+    if (!c || c.state !== 'active') return { status: 404, error: 'not-found' };
+    const max = db.prepare('SELECT COALESCE(MAX(id),0) n FROM messages WHERE pair = ?').get(c.pair).n;
+    const id = Math.min(Math.max(parseInt(upTo, 10) || 0, 0), max);
+    db.prepare('INSERT INTO reads (pair, username, last_id) VALUES (?,?,?) ON CONFLICT(pair, username) DO UPDATE SET last_id = MAX(last_id, excluded.last_id)').run(c.pair, me, id);
+    return { status: 200 };
+  }
+
+  // "Is typing..." — a short-lived signal, never stored.
+  function typing(me, other) {
+    const o = account(other); const c = o && convo(me, o.username);
+    if (!c || c.state !== 'active') return { status: 404, error: 'not-found' };
+    if (!priv(me).typing) return { status: 200 };
+    if (!limiter.hit('typing:' + me.toLowerCase(), 40, 60000).ok) return { status: 429, error: 'rate-limited' };
+    typingAt.set(c.pair + '|' + me.toLowerCase(), Date.now());
+    return { status: 200 };
+  }
+
   // Everything this person is part of; `since` returns only newer messages.
   function list(me, since) {
     const convos = db.prepare('SELECT * FROM convos WHERE a = ? OR b = ?').all(me, me);
@@ -90,7 +112,16 @@ function createMessages({ db, limiter, readGlobal, isBlocked }) {
     for (const c of convos) {
       const other = c.a.toLowerCase() === me.toLowerCase() ? c.b : c.a;
       if (c.state === 'declined' && c.requester.toLowerCase() !== me.toLowerCase()) continue; // a decline is only shown to who declined
-      out.convos.push({ with: other, state: c.state === 'declined' ? 'pending' : c.state, requester: c.requester, since: c.created_at });
+      const entry = { with: other, state: c.state === 'declined' ? 'pending' : c.state, requester: c.requester, since: c.created_at };
+      if (c.state === 'active') {
+        // Read receipts and typing only flow when BOTH people have them switched on.
+        const both = priv(me).receipts && priv(other).receipts;
+        const theirRead = db.prepare('SELECT last_id FROM reads WHERE pair = ? AND username = ?').get(c.pair, other);
+        entry.peerRead = both && theirRead ? theirRead.last_id : 0;
+        const t = typingAt.get(c.pair + '|' + other.toLowerCase());
+        entry.typing = !!(t && Date.now() - t < 6000 && priv(me).typing && priv(other).typing);
+      }
+      out.convos.push(entry);
       if (c.state !== 'declined') pairs.push([c.pair, other]);
     }
     for (const [pair, other] of pairs) {
@@ -103,9 +134,27 @@ function createMessages({ db, limiter, readGlobal, isBlocked }) {
 
   function purgeUser(u) {
     const cs = db.prepare('SELECT pair FROM convos WHERE a = ? OR b = ?').all(u, u);
-    for (const c of cs) { db.prepare('DELETE FROM messages WHERE pair = ?').run(c.pair); db.prepare('DELETE FROM convos WHERE pair = ?').run(c.pair); }
+    for (const c of cs) { db.prepare('DELETE FROM reads WHERE pair = ?').run(c.pair); db.prepare('DELETE FROM messages WHERE pair = ?').run(c.pair); db.prepare('DELETE FROM convos WHERE pair = ?').run(c.pair); }
   }
-  return { request, respond, send, list, purgeUser, cleanMessage };
+  // How quickly and how reliably each member answers, from real conversations only.
+  // Needs a few samples before it says anything, so one fast reply can't make someone look responsive.
+  function responsiveness() {
+    const out = {}; const deltas = {};
+    for (const c of db.prepare("SELECT pair, a, b FROM convos WHERE state = 'active'").all()) {
+      const waiting = {}; // user -> when the oldest message still waiting on their answer arrived
+      for (const r of db.prepare('SELECT sender, created_at FROM messages WHERE pair = ? ORDER BY id').all(c.pair)) {
+        const s = r.sender.toLowerCase(); const o = s === c.a.toLowerCase() ? c.b.toLowerCase() : c.a.toLowerCase();
+        if (waiting[s] !== undefined) { (deltas[s] = deltas[s] || []).push(r.created_at - waiting[s]); delete waiting[s]; }
+        if (waiting[o] === undefined) waiting[o] = r.created_at;
+      }
+    }
+    for (const u of Object.keys(deltas)) {
+      const d = deltas[u].sort((x, y) => x - y);
+      if (d.length >= 3) out[u] = { replyHours: Math.round((d[Math.floor(d.length / 2)] / 3600000) * 10) / 10, samples: d.length };
+    }
+    return out;
+  }
+  return { request, respond, send, list, purgeUser, cleanMessage, markRead, typing, responsiveness };
 }
 
 module.exports = { createMessages, cleanMessage, pairKey };

@@ -15,6 +15,7 @@
 <link rel="apple-touch-icon" href="assets/icon-180.png">
 <link rel="stylesheet" href="assets/profile.css">
 <script src="assets/users-data.js"></script>
+<script src="assets/features.js"></script>
 </head>
 <body>
 
@@ -525,6 +526,7 @@
       (isYou ? '<span class="you-badge">You</span>' : '') + '</h1>' +
       '<div class="profile-username">@' + escapeHtml(user.username) + '</div>' +
       '<span class="role-tag ' + user.role + '">' + (user.role === 'business' ? 'Business' : 'Influencer') + '</span>' +
+      tbaTrustChipsHtml(user.username) +
       (user.role === 'influencer' && user.openToWork ? '<p class="open-badge"><span></span>Open to work</p>' : '') +
       renderMetaRow(user) +
       renderRatingBadge(user) +
@@ -761,9 +763,10 @@
     } else {
       if (!alreadySent) {
         document.getElementById('request-btn').addEventListener('click', function () {
-          tbaAddSentRequest(user.username);
-          sentRequests = tbaGetSentRequests();
-          render();
+          tbaRequestToMessage(user.username, function () {
+            sentRequests = tbaGetSentRequests();
+            render();
+          });
         });
       }
 
@@ -772,9 +775,12 @@
       });
 
       document.getElementById('block-btn').addEventListener('click', function () {
-        tbaBlockUser(user.username);
-        render();
-        tbaShowToast('Blocked @' + user.username);
+        // One tap: it happens now, and you get a few seconds to take it back.
+        tbaUndoable({
+          message: 'Blocked @' + user.username,
+          apply: function () { tbaBlockUser(user.username); render(); },
+          undo: function () { tbaUnblockUser(user.username); render(); }
+        });
       });
     }
   }

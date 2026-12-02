@@ -15,6 +15,7 @@
 <link rel="apple-touch-icon" href="assets/icon-180.png">
 <link rel="stylesheet" href="assets/network.css">
 <script src="assets/users-data.js"></script>
+<script src="assets/features.js"></script>
 </head>
 <body>
 
@@ -110,7 +111,7 @@
     </div>
 
     <div class="net-toolbar">
-      <input type="text" id="net-search" class="net-search-input" placeholder="Search by username..." autocomplete="off" autocapitalize="off" spellcheck="false">
+      <input type="text" id="net-search" class="net-search-input" placeholder="Search by name, username, niche or bio..." aria-label="Search people" autocomplete="off" autocapitalize="off" spellcheck="false">
       <div class="net-filter-pills">
         <button type="button" class="net-filter-pill active" data-filter="all">All</button>
         <button type="button" class="net-filter-pill" data-filter="business">Business</button>
@@ -139,9 +140,13 @@
           <option value="deals">Most deals closed</option>
           <option value="rating">Highest rated</option>
           <option value="followers">Most followers</option>
+          <option value="az">Name (A to Z)</option>
+          <option value="replies">Fastest to reply</option>
         </select>
       </label>
+      <button type="button" class="tba-fbtn" id="net-reset" hidden>Reset filters</button>
     </div>
+    <p class="section-lede" id="net-count" role="status" aria-live="polite" style="margin:6px 0 0;"></p>
 
     <div class="saved-search-bar" id="saved-search-bar">
       <div class="saved-search-save">
@@ -153,7 +158,7 @@
 
     <div id="directory-bulk"></div>
     <div class="net-grid" id="directory-grid"></div>
-    <p class="network-empty" id="directory-empty" hidden>No users found for that search.</p>
+    <p class="network-empty" id="directory-empty" hidden>No one matches those filters. Try fewer words or press <b>Reset filters</b> above.</p>
   </div>
 
 </main>
@@ -226,8 +231,9 @@
 
   // --- Network requests (from closed deals) ---
 
+  var hiddenReq = {};
   function renderRequests() {
-    var requests = tbaGetIncomingNetworkRequests().filter(function (r) { return !tbaIsHiddenUser(r.username); });
+    var requests = tbaGetIncomingNetworkRequests().filter(function (r) { return !tbaIsHiddenUser(r.username) && !hiddenReq[r.username.toLowerCase()]; });
     var section = document.getElementById('requests-section');
     var grid = document.getElementById('requests-grid');
 
@@ -252,9 +258,13 @@
     });
     grid.querySelectorAll('.btn-decline-net').forEach(function (btn) {
       btn.addEventListener('click', function () {
-        tbaDecideNetworkRequest(btn.getAttribute('data-username'), 'declined');
-        renderAll();
-        tbaShowToast('Request declined');
+        var who = btn.getAttribute('data-username');
+        tbaUndoable({
+          message: 'Declined the request from @' + who,
+          apply: function () { hiddenReq[who.toLowerCase()] = true; renderAll(); },
+          undo: function () { delete hiddenReq[who.toLowerCase()]; renderAll(); },
+          commit: function () { tbaDecideNetworkRequest(who, 'declined'); delete hiddenReq[who.toLowerCase()]; renderAll(); }
+        });
       });
     });
   }
@@ -288,7 +298,7 @@
   function renderMyNetwork() {
     var myUsername = localStorage.getItem('tba_username');
     var me = tbaGetUserByUsername(myUsername);
-    var members = tbaGetNetworkFor(myUsername);
+    var members = tbaGetNetworkFor(myUsername).filter(function (x) { return !removedPending[x.username.toLowerCase()]; });
     var canvas = document.getElementById('network-diagram');
     var empty = document.getElementById('my-network-empty');
 
@@ -314,9 +324,19 @@
     canvas.querySelectorAll('.diagram-remove').forEach(function (btn) {
       btn.addEventListener('click', function (e) {
         e.preventDefault();
-        tbaRemoveFromMyNetwork(btn.getAttribute('data-username'));
-        renderAll();
+        removeWithUndo(btn.getAttribute('data-username'));
       });
+    });
+  }
+
+  // Removing someone from your network waits a few seconds so it can be taken back.
+  var removedPending = {};
+  function removeWithUndo(who) {
+    tbaUndoable({
+      message: 'Removed @' + who + ' from your network',
+      apply: function () { removedPending[who.toLowerCase()] = true; renderAll(); },
+      undo: function () { delete removedPending[who.toLowerCase()]; renderAll(); },
+      commit: function () { tbaRemoveFromMyNetwork(who); delete removedPending[who.toLowerCase()]; renderAll(); }
     });
   }
 
@@ -384,9 +404,18 @@
     });
     document.querySelectorAll('[data-delete-search]').forEach(function (b) {
       b.addEventListener('click', function () {
-        tbaDeleteSavedSearch(b.getAttribute('data-delete-search'));
-        renderSavedSearches();
-        if (window.tbaRefreshNotificationBell) window.tbaRefreshNotificationBell();
+        var id = b.getAttribute('data-delete-search');
+        var saved = tbaGetSavedSearches().find(function (x) { return x.id === id; });
+        tbaUndoable({
+          message: 'Deleted the saved search' + (saved ? ' "' + saved.name + '"' : ''),
+          apply: function () { tbaDeleteSavedSearch(id); renderSavedSearches(); if (window.tbaRefreshNotificationBell) window.tbaRefreshNotificationBell(); },
+          undo: function () {
+            if (!saved) return;
+            var list = tbaGetSavedSearches(); list.push(saved);
+            localStorage.setItem(tbaAccountKey('tba_saved_searches'), JSON.stringify(list));
+            renderSavedSearches(); if (window.tbaRefreshNotificationBell) window.tbaRefreshNotificationBell();
+          }
+        });
       });
     });
   }
@@ -403,15 +432,24 @@
     tbaShowToast('Search saved — you\'ll be notified about new matches', 'success');
   });
 
+  // What you looked at last time is remembered, and people who joined since your last visit get a "New" tag.
+  var lastDirVisit = tbaGetDirVisit();
+  window.addEventListener('pagehide', tbaMarkDirVisit);
+  function isDefaultFilters(f) { return f.search === '' && f.role === 'all' && f.niche === 'all' && f.followers === 'all' && f.sort === 'default' && !f.openToWork; }
+
   function renderDirectory() {
-    var visible = tbaFilterDirectory(allUsers, currentFilters());
+    var filtersNow = currentFilters();
+    tbaSaveDirPrefs(filtersNow);
+    document.getElementById('net-reset').hidden = isDefaultFilters(filtersNow);
+    var visible = tbaFilterDirectory(allUsers, filtersNow);
+    document.getElementById('net-count').textContent = visible.length + (visible.length === 1 ? ' person' : ' people') + (isDefaultFilters(filtersNow) ? '' : ' match your filters');
 
     var grid = document.getElementById('directory-grid');
     var empty = document.getElementById('directory-empty');
     empty.hidden = visible.length !== 0;
 
     grid.innerHTML = visible.map(function (u) {
-      var inNetwork = tbaIsInMyNetwork(u.username);
+      var inNetwork = tbaIsInMyNetwork(u.username) && !removedPending[u.username.toLowerCase()];
       var pendingOut = !inNetwork && tbaGetSentNetworkRequests().some(function (x) { return x.toLowerCase() === u.username.toLowerCase(); });
       var action = inNetwork
         ? '<button type="button" class="btn-remove-net" data-username="' + u.username + '">Remove from Network</button>'
@@ -422,7 +460,8 @@
       var fav = tbaIsFavorite(u.username);
       var favBtn = '<button type="button" class="btn-fav-net' + (fav ? ' is-fav' : '') + '" data-fav="' + u.username + '" aria-label="' + (fav ? 'Remove from saved' : 'Save') + ' ' + escapeNetHtml(u.name) + '">' + (fav ? '\u2605' : '\u2606') + '</button>';
 
-      return netCardShell(u, tbaBulkCheckboxHtml(u.username, 'Select') + '<div class="net-actions">' + action + favBtn + '</div>');
+      var isNew = lastDirVisit && u.joinedAt && new Date(u.joinedAt) > new Date(lastDirVisit);
+      return netCardShell(u, (isNew ? '<span class="tba-trust-chip good" style="align-self:flex-start;margin:6px;">New</span>' : '') + tbaBulkCheckboxHtml(u.username, 'Select') + '<div class="net-actions">' + action + favBtn + '</div>');
     }).join('');
 
     var directoryBulk = document.getElementById('directory-bulk');
@@ -458,8 +497,7 @@
     });
     grid.querySelectorAll('.btn-remove-net').forEach(function (btn) {
       btn.addEventListener('click', function () {
-        tbaRemoveFromMyNetwork(btn.getAttribute('data-username'));
-        renderAll();
+        removeWithUndo(btn.getAttribute('data-username'));
       });
     });
   }
@@ -499,6 +537,10 @@
   });
 
   window.addEventListener('tba-network', function () { renderAll(); });
+  document.getElementById('net-reset').addEventListener('click', function () {
+    applyFilters({ search: '', role: 'all', niche: 'all', followers: 'all', sort: 'default', openToWork: false });
+    renderDirectory();
+  });
 
   function renderAll() {
     renderRequests();
@@ -843,6 +885,15 @@
     shareOrPrepareManualPost('YouTube', 'YouTube is video-first — use it as a Community post or video thumbnail.');
   });
 
+  (function () {
+    var p = tbaGetDirPrefs();
+    if (p && !new URLSearchParams(window.location.search).get('search')) {
+      // only restore choices that still exist (a niche may have disappeared)
+      var niches = Array.prototype.map.call(document.querySelectorAll('#net-niche-filter option'), function (o) { return o.value; });
+      if (niches.indexOf(p.niche) === -1) p.niche = 'all';
+      applyFilters({ search: p.search || '', role: p.role || 'all', niche: p.niche || 'all', followers: p.followers || 'all', sort: p.sort || 'default', openToWork: !!p.openToWork });
+    }
+  })();
   renderAll();
   renderSavedSearches();
 
