@@ -222,13 +222,17 @@
 <script>
 /* Come back to where you were: if you opened this from sign up or log in, "Back" returns there instead of the app. */
 (function(){try{
-  var r=document.referrer||'', m=r.match(/\/(signup|login|index)\.html(\?[^#]*)?/);
-  if(!m||r.indexOf(location.origin)!==0)return;
-  var target=m[1]+'.html'+(m[2]||'');
+  var target=null,r=document.referrer||'',m=r.match(/\/(signup|login|index)\.html(\?[^#]*)?/);
+  if(m&&r.indexOf(location.origin)===0)target=m[1]+'.html'+(m[2]||'');
+  if(!target){
+    var s=JSON.parse(localStorage.getItem('tba_auth_return')||'null');
+    if(s&&s.p&&Date.now()-s.t<3600000&&localStorage.getItem('tba_authed')!=='1')target=s.p;
+  }
+  if(!target)return;
+  var label=target.indexOf('signup')===0?'sign up':target.indexOf('login')===0?'log in':'THE INTROductory';
   document.querySelectorAll('a.brand,.legal-back a').forEach(function(a){
     a.setAttribute('href',target);
-    if(a.classList.contains('legal-back')||a.parentNode.classList.contains('legal-back'))
-      a.innerHTML='&larr; Back to '+(m[1]==='signup'?'sign up':m[1]==='login'?'log in':'THE INTROductory');
+    if(a.parentNode.classList.contains('legal-back'))a.innerHTML='&larr; Back to '+label;
   });
 }catch(e){}})();
 </script>
