@@ -192,5 +192,18 @@
 <script>
   tbaWireThemeToggle('theme-toggle-btn', 'light');
 </script>
+<script>
+/* Come back to where you were: if you opened this from sign up or log in, "Back" returns there instead of the app. */
+(function(){try{
+  var r=document.referrer||'', m=r.match(/\/(signup|login|index)\.html(\?[^#]*)?/);
+  if(!m||r.indexOf(location.origin)!==0)return;
+  var target=m[1]+'.html'+(m[2]||'');
+  document.querySelectorAll('a.brand,.legal-back a').forEach(function(a){
+    a.setAttribute('href',target);
+    if(a.classList.contains('legal-back')||a.parentNode.classList.contains('legal-back'))
+      a.innerHTML='&larr; Back to '+(m[1]==='signup'?'sign up':m[1]==='login'?'log in':'THE INTROductory');
+  });
+}catch(e){}})();
+</script>
 </body>
 </html>
