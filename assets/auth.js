@@ -44,7 +44,7 @@ function tbaMountSignup(containerId, role) {
     '<div class="l-plan-row"><span>Monthly subscription</span><strong id="signup-plan-price">' + tbaFormatPlanPrice() + '</strong></div>' +
     '<label class="l-terms">' +
     '<input type="checkbox" id="signup-terms-checkbox">' +
-    '<span>I agree to the <a href="terms.html" target="_blank" rel="noopener">Terms of Service</a> and <a href="privacy.html" target="_blank" rel="noopener">Privacy Policy</a>, including that this app is not legal advice and that signing a contract here does not make it legally binding.</span>' +
+    '<span>I agree to the <a href="terms.html?from=signup">Terms of Service</a> and <a href="privacy.html?from=signup">Privacy Policy</a>, including that this app is not legal advice and that signing a contract here does not make it legally binding.</span>' +
     '</label>' +
     '<p class="l-error" id="signup-terms-error" hidden>Please agree to the Terms of Service to continue.</p>' +
     '<button type="submit" class="l-btn primary l-btn-block" id="signup-submit">Create account</button>' +
